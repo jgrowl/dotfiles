@@ -113,3 +113,6 @@ if ! shopt -oq posix; then
 fi
 
 . "$HOME/.cargo/env"
+. "$HOME/.deno/env"
+source /$HOME/.local/share/bash-completion/completions/deno.bash
+
