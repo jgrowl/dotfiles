@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
-export OPENAI_API_KEY="$(op read 'op://Private/ChatGPT/avante')"
-# TODO: add others and rename 1password entries maybe.
+OPENAI_API_KEY="$(op read 'op://Private/ChatGPT/avante')"
+CLAUDE_CODE_OAUTH_TOKEN="$(op read 'op://Private/Claude/api_key')"
+
+export OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN
 exec "$@"
