@@ -58,7 +58,9 @@ wait_for_sockets() {
 
 
 #export WLR_DRM_DEVICES=/dev/dri/by-path/pci-0000:0e:00.0-card
-export WLR_DRM_DEVICES=/dev/dri/card1
+#export WLR_DRM_DEVICES=/dev/dri/card1
+#export WLR_DRM_DEVICES=/dev/dri/by-path/pci-0000:0e:00.0-card
+export WLR_DRM_DEVICES="{{ sway_drm_device | default('/dev/dri/by-path/pci-0000:0e:00.0-card') }}"
 exec /usr/bin/sway 
 
 #exec /usr/bin/sway --unsupported-gpu --drm-device /dev/dri/card0

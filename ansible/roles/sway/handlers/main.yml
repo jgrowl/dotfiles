@@ -6,14 +6,17 @@
 #   command: systemctl restart "sway-tty1@{{ sway_user }}.service"
 #   become: true
 
+---
 - name: Reload systemd
   become: true
-  systemd:
-    daemon_reload: yes
+  ansible.builtin.systemd:
+    daemon_reload: true
 
+# Restart Sway only if it is already running.
+# `systemctl try-restart` does nothing when the unit is inactive,
+# avoiding an unexpected takeover of tty1 during an Ansible run.
 - name: Restart sway on tty1
   become: true
-  systemd:
-    name: "sway-tty1@{{ sway_user }}.service"
-    state: restarted
-
+  ansible.builtin.command:
+    cmd: "systemctl try-restart sway-tty1@{{ sway_user }}.service"
+  changed_when: true

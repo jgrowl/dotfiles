@@ -1,70 +1,72 @@
 [Unit]
 Description=Sway on tty1 for {{ sway_user }}
+
 After=systemd-user-sessions.service
 After=systemd-logind.service
-After=getty@tty1.service
 Requires=systemd-logind.service
-Conflicts=getty@tty1.service
 Wants=systemd-user-sessions.service
 
+# Sway owns tty1 while this service is running.
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+# If Sway fails, restore the normal tty1 login prompt.
+OnFailure=getty@tty1.service
+
 [Service]
+Type=simple
+
 User={{ sway_user }}
 PAMName=login
 
 WorkingDirectory=/home/{{ sway_user }}
 Environment=HOME=/home/{{ sway_user }}
+Environment=XDG_RUNTIME_DIR=/run/user/{{ sway_uid | default('1000') }}
 
 Environment=XDG_SESSION_TYPE=wayland
-Environment=XDG_RUNTIME_DIR=/run/user/{{ sway_uid | default('1000') }}
 Environment=XDG_CURRENT_DESKTOP=sway
+Environment=XDG_SESSION_DESKTOP=sway
 
-# You shouldn't use the /dev/dri/card0 or 1, it isn't stable, use pci path
-#Environment=WLR_DRM_DEVICES=/dev/dri/by-path/pci-0000:0e:00.0-card
-#Environment=WLR_DRM_DEVICES=/dev/dri/card1:/dev/dri/card0
-#Environment=WLR_DRM_DEVICES=/dev/dri/card0
-Environment=WLR_DRM_DEVICES=/dev/dri/card1
+# Use the stable PCI path for the Radeon RX 9070 XT.
+# Current mapping:
+#   pci-0000:0e:00.0 -> amdgpu, boot_vga=1
+#   pci-0000:0f:00.0 -> nvidia, boot_vga=0
+Environment=WLR_DRM_DEVICES={{ sway_drm_device | default('/dev/dri/by-path/pci-0000:0e:00.0-card') }}
 
-
-# This forces sway (wlroots) to use wlroots fulkan renderer
-# Environment=WLR_RENDERER=vulkan
-
-# This forces sway to use OPENGL ES
-# Environment=WLR_RENDERER=gles2
-
-# I am adding this to disable hardware cursors. I am trying to fix a bug where dkms turn off of screens causes a crash
+# Retained workaround for cursor/display issues.
 Environment=WLR_NO_HARDWARE_CURSORS=1
 
-# tie to real tty1
+# Optional renderer overrides:
+# Environment=WLR_RENDERER=vulkan
+# Environment=WLR_RENDERER=gles2
+
+# Attach directly to tty1.
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
 TTYVTDisallocate=yes
+
 StandardInput=tty
-StandardOutput=tty
+
+# For debugging, send Sway output to the journal so startup
+# errors are visible with journalctl.
+StandardOutput=journal
 StandardError=journal
 
-# # use the var you defined
-# ConditionPathExists={{ sway_session_path }}
-# ExecStart={{ sway_session_path }}
+# -d enables Sway debug logging.
+ExecStart=/usr/bin/sway -d
 
-# Directly start sway with your flag
-# Unsupported seems to be necessary or else steam will crash out.
-#ExecStart=/usr/bin/sway --unsupported-gpu
-ExecStart=/usr/bin/sway
-
+# Keep sudo/privilege escalation usable from terminals inside Sway.
 NoNewPrivileges=no
 
-## Adding these to fix discord problems with bwrap.
-## I cannot NoNewPrivileges=yes because then I can't sudo in terminals started by sway
-#NoNewPrivileges=yes
-#CapabilityBoundingSet=
-#AmbientCapabilities=
+# Retain existing capability restriction.
 AmbientCapabilities=
 CapabilityBoundingSet=~CAP_WAKE_ALARM
 
-
-Restart=on-failure
-RestartSec=1
+# Disable automatic retries while debugging.
+# Otherwise Sway and getty repeatedly fight over tty1,
+# causing the visible flashing.
+Restart=no
 
 [Install]
 WantedBy=multi-user.target
