@@ -1,3 +1,93 @@
+-- lazy.nvim plugin spec: ~/.config/nvim/lua/plugins/codecompanion.lua
+
+local error_win
+local error_buf
+
+local function error_text(value)
+  if type(value) == 'string' then
+    local ok, decoded = pcall(vim.json.decode, value)
+    if ok and type(decoded) == 'table' then
+      return error_text(decoded)
+    end
+    return value
+  end
+
+  if type(value) == 'table' then
+    if value.body ~= nil then
+      return error_text(value.body)
+    elseif value.error ~= nil then
+      return error_text(value.error)
+    elseif value.stderr ~= nil then
+      return error_text(value.stderr)
+    elseif value.message ~= nil then
+      local message = tostring(value.message)
+      if value.code ~= nil and value.code ~= vim.NIL then
+        message = message .. '\nCode: ' .. tostring(value.code)
+      end
+      if value.type ~= nil and value.type ~= vim.NIL then
+        message = message .. '\nType: ' .. tostring(value.type)
+      end
+      return message
+    end
+    return vim.inspect(value)
+  end
+
+  return tostring(value or 'Unknown request error')
+end
+
+local function show_error(message)
+  message = tostring(message)
+
+  vim.schedule(function()
+    vim.g.codecompanion_last_error = message
+    -- Also retain the error in :messages.
+    vim.api.nvim_echo({ { message, 'ErrorMsg' } }, true, {})
+
+    if not error_buf or not vim.api.nvim_buf_is_valid(error_buf) then
+      error_buf = vim.api.nvim_create_buf(false, true)
+      vim.bo[error_buf].bufhidden = 'wipe'
+      vim.bo[error_buf].swapfile = false
+    end
+
+    vim.bo[error_buf].modifiable = true
+    vim.api.nvim_buf_set_lines(error_buf, 0, -1, false, vim.split(message .. '\n\nPress q or Esc to close.', '\n', { plain = true }))
+    vim.bo[error_buf].modifiable = false
+
+    -- Reuse the window when both HTTP and chat callbacks report a failure.
+    if error_win and vim.api.nvim_win_is_valid(error_win) then
+      return
+    end
+
+    local width = math.max(1, math.min(90, vim.o.columns - 4))
+    local height = math.max(1, math.min(18, vim.o.lines - 6))
+
+    error_win = vim.api.nvim_open_win(error_buf, true, {
+      relative = 'editor',
+      width = width,
+      height = height,
+      row = math.max(0, math.floor((vim.o.lines - height) / 2) - 1),
+      col = math.max(0, math.floor((vim.o.columns - width) / 2)),
+      style = 'minimal',
+      border = 'rounded',
+      title = ' CodeCompanion request failed ',
+      title_pos = 'center',
+    })
+
+    vim.wo[error_win].wrap = true
+    vim.wo[error_win].linebreak = true
+
+    local function close()
+      if error_win and vim.api.nvim_win_is_valid(error_win) then
+        vim.api.nvim_win_close(error_win, true)
+      end
+      error_win = nil
+    end
+
+    vim.keymap.set('n', 'q', close, { buffer = error_buf, silent = true })
+    vim.keymap.set('n', '<Esc>', close, { buffer = error_buf, silent = true })
+  end)
+end
+
 return {
   'olimorris/codecompanion.nvim',
 
@@ -6,41 +96,72 @@ return {
     'nvim-treesitter/nvim-treesitter',
   },
 
-  -- Display API failures, including exhausted credits and rate limits.
   init = function()
-    local group = vim.api.nvim_create_augroup('CodeCompanionErrors', {
-      clear = true,
+    -- Persistent provider/model label for each chat window.
+    _G.CodeCompanionModelLabel = function()
+      local winid = tonumber(vim.g.statusline_winid)
+      local bufnr
+
+      if winid and vim.api.nvim_win_is_valid(winid) then
+        bufnr = vim.api.nvim_win_get_buf(winid)
+      else
+        bufnr = vim.api.nvim_get_current_buf()
+      end
+
+      local metadata = (_G.codecompanion_chat_metadata or {})[bufnr]
+      local adapter = metadata and metadata.adapter
+      if not adapter then
+        return ' CodeCompanion '
+      end
+
+      return string.format(' %s | %s ', tostring(adapter.name or 'unknown'), tostring(adapter.model or 'default'))
+    end
+
+    local ui_group = vim.api.nvim_create_augroup('CodeCompanionModelLabel', { clear = true })
+    vim.api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
+      group = ui_group,
+      callback = function()
+        if vim.bo.filetype == 'codecompanion' then
+          vim.wo.winbar = '%{%v:lua.CodeCompanionModelLabel()%}'
+        end
+      end,
     })
 
+    -- Chat-level fallback, including errors from providers other than OpenAI.
+    local error_group = vim.api.nvim_create_augroup('CodeCompanionErrors', { clear = true })
     vim.api.nvim_create_autocmd('User', {
       pattern = 'CodeCompanionChatCreated',
-      group = group,
+      group = error_group,
       callback = function(args)
-        local chat = require('codecompanion').buf_get_chat(args.data.bufnr)
+        local bufnr = args.data and args.data.bufnr
+        if not bufnr then
+          return
+        end
 
-        if not chat then
+        local chat = require('codecompanion').buf_get_chat(bufnr)
+        if not chat or type(chat.add_callback) ~= 'function' then
           return
         end
 
         chat:add_callback('on_completed', function(_, result)
-          if result.status ~= 'error' then
-            return
+          if type(result) == 'table' and result.status == 'error' then
+            show_error('CodeCompanion request failed:\n\n' .. error_text(result.error))
           end
-
-          local message = result.error
-
-          if type(message) == 'table' then
-            message = message.message or vim.inspect(message)
-          end
-
-          message = tostring(message or 'Unknown request error')
-
-          vim.schedule(function()
-            vim.notify('CodeCompanion request failed:\n' .. message, vim.log.levels.ERROR, { title = 'CodeCompanion' })
-          end)
         end)
       end,
     })
+
+    vim.api.nvim_create_user_command('CodeCompanionTestError', function()
+      show_error('TEST: OpenAI request failed: HTTP 429\n\n' .. 'This is a local display test. No API request was made.\n' .. 'Code: insufficient_quota')
+    end, { desc = 'Test the CodeCompanion error window', force = true })
+
+    vim.api.nvim_create_user_command('CodeCompanionLastError', function()
+      if vim.g.codecompanion_last_error then
+        show_error(vim.g.codecompanion_last_error)
+      else
+        vim.notify('No CodeCompanion error has been captured in this session.', vim.log.levels.INFO, { title = 'CodeCompanion' })
+      end
+    end, { desc = 'Reopen the last CodeCompanion error', force = true })
   end,
 
   keys = {
@@ -60,7 +181,19 @@ return {
       '<leader>mN',
       '<cmd>CodeCompanionChat<cr>',
       mode = 'n',
-      desc = 'New AI prompt chat',
+      desc = 'New AI chat with OpenAI',
+    },
+    {
+      '<leader>mo',
+      '<cmd>CodeCompanionChat adapter=ollama model=qwen3-coder:30b-48k<cr>',
+      mode = 'n',
+      desc = 'New AI chat with Qwen on Ollama',
+    },
+    {
+      '<leader>mc',
+      '<cmd>CodeCompanionChat adapter=claude_code<cr>',
+      mode = 'n',
+      desc = 'New AI chat with Claude Code',
     },
     {
       '<leader>mi',
@@ -71,6 +204,73 @@ return {
   },
 
   opts = {
+    -- Claude Code uses the built-in claude_code ACP adapter.
+    -- Authentication is inherited from CLAUDE_CODE_OAUTH_TOKEN,
+    -- exported by run_with_llm_keys before starting Neovim.
+    adapters = {
+      acp = {
+        claude_code = function()
+          return require('codecompanion.adapters').extend('claude_code', {
+            defaults = {
+              -- Pass the configured default MCP servers, including Firefox.
+              mcpServers = 'inherit_from_config',
+            },
+          })
+        end,
+      },
+      http = {
+        openai_responses = function()
+          local adapters = require 'codecompanion.adapters'
+          -- Load a built-in table directly to avoid resolving our own alias.
+          local ok, base = pcall(require, 'codecompanion.adapters.http.openai_responses')
+          if not ok then
+            -- CodeCompanion v20 renamed the Responses adapter to openai.
+            base = require 'codecompanion.adapters.http.openai'
+          end
+
+          local adapter = adapters.extend(base, {})
+          local lifecycle = adapter.handlers.lifecycle
+          local original_on_exit = lifecycle.on_exit
+
+          lifecycle.on_exit = function(self, args)
+            -- v19 passes the response directly; v20 wraps it in args.data.
+            local response = type(args) == 'table' and (args.data or args)
+            local status = response and tonumber(response.status)
+
+            if status and status >= 400 then
+              show_error(string.format('OpenAI request failed: HTTP %d\n\n%s', status, error_text(response.body)))
+            end
+
+            if original_on_exit then
+              return original_on_exit(self, args)
+            end
+          end
+
+          return adapter
+        end,
+
+        ollama = function()
+          return require('codecompanion.adapters').extend('ollama', {
+            env = {
+              -- Replace with an IP address if durendal does not resolve.
+              url = 'http://durendal:11434',
+            },
+            schema = {
+              model = { default = 'qwen3-coder:30b-48k' },
+              -- Context length comes from the model's Modelfile.
+            },
+          })
+        end,
+      },
+    },
+
+    display = {
+      chat = {
+        -- ga keeps the adapter picker; the winbar shows provider/model.
+        show_settings = false,
+      },
+    },
+
     mcp = {
       servers = {
         ['firefox-devtools'] = {
@@ -84,45 +284,25 @@ return {
           },
         },
       },
-
-      opts = {
-        default_servers = { 'firefox-devtools' },
-      },
+      opts = { default_servers = { 'firefox-devtools' } },
     },
 
     interactions = {
       chat = {
-        keymaps = {
-          close = false,
-        },
-
-        adapter = {
-          name = 'openai_responses',
-          model = 'gpt-5.5',
-        },
-
-        -- Keep CodeCompanion's default system prompt.
-        -- Project-specific behavior is added through rules below.
+        keymaps = { close = false },
+        adapter = { name = 'openai_responses', model = 'gpt-5.5' },
         opts = {
           system_prompt = function(ctx)
             return ctx.default_system_prompt
           end,
         },
-
         tools = {
           opts = {
-            -- Tools and/or groups loaded in every new chat.
             default_tools = { 'agent' },
-
-            -- Run normal editing tools automatically while restricting shell
-            -- commands to the safe_commands list below.
             approval_mode = 'auto',
-
-            -- Send tool output back to the model automatically.
             auto_submit_success = true,
             auto_submit_errors = true,
           },
-
           ['run_command'] = {
             opts = {
               safe_commands = {
@@ -138,55 +318,34 @@ return {
               },
             },
           },
-
-          ['delete_file'] = {
-            opts = {
-              protect = true,
-            },
-          },
+          ['delete_file'] = { opts = { protect = true } },
         },
       },
-
       inline = {
-        adapter = {
-          name = 'openai_responses',
-          model = 'gpt-5.5',
-        },
+        adapter = { name = 'openai_responses', model = 'gpt-5.5' },
       },
-
       cmd = {
-        adapter = {
-          name = 'openai_responses',
-          model = 'gpt-5.5',
-        },
+        adapter = { name = 'openai_responses', model = 'gpt-5.5' },
       },
     },
 
     rules = {
-      -- Personal defaults that should apply everywhere.
       global = {
         description = 'General coding preferences',
-        files = {
-          vim.fn.expand '~/.config/nvim/ai/codecompanion/global.md',
-        },
+        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/global.md' },
       },
-
       coding = {
         description = 'General software-development workflow and standards',
-        files = {
-          vim.fn.expand '~/.config/nvim/ai/codecompanion/coding.md',
-        },
+        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/coding.md' },
       },
-
-      -- Rust/Leptos-specific defaults.
-      rust_leptos = {
-        description = 'Rust, Leptos, wasm, and UI conventions',
-        files = {
-          vim.fn.expand '~/.config/nvim/ai/codecompanion/rust-leptos.md',
-        },
+      rust = {
+        description = 'Rust conventions',
+        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/rust.md' },
       },
-
-      -- Repository-local instruction files.
+      leptos = {
+        description = 'Leptos, wasm, and UI conventions',
+        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/leptos.md' },
+      },
       project = {
         description = 'Repository-local project instructions',
         files = {
@@ -197,60 +356,40 @@ return {
           '.github/copilot-instructions.md',
         },
       },
-
-      -- Optional: Urania-specific rules.
       urania = {
         description = 'Urania astrology app rules',
-        files = {
-          '.codecompanion/urania.md',
-        },
+        files = { '.codecompanion/urania.md' },
       },
-
-      -- Optional: Kleio-specific rules.
       kleio = {
         description = 'Kleio genealogy/data rules',
-        files = {
-          '.codecompanion/kleio.md',
-        },
+        files = { '.codecompanion/kleio.md' },
       },
-
       opts = {
         chat = {
           enabled = true,
-
-          -- These rule groups are loaded into every new chat.
           autoload = function()
             local cwd = vim.fn.getcwd()
-            local groups = {
-              'global',
-              'coding',
-              'project',
-            }
-
+            local groups = { 'global', 'coding', 'rust', 'leptos', 'project' }
             local is_rust = vim.fn.filereadable(cwd .. '/Cargo.toml') == 1
             local is_urania = cwd:find('urania', 1, true) ~= nil
             local is_kleio = cwd:find('kleio', 1, true) ~= nil
 
             if is_rust or is_urania or is_kleio then
-              table.insert(groups, 'rust_leptos')
+              table.insert(groups, 'rust')
+              table.insert(groups, 'leptos')
             end
-
             if is_urania then
               table.insert(groups, 'urania')
             end
-
             if is_kleio then
               table.insert(groups, 'kleio')
             end
-
             return groups
           end,
         },
       },
     },
 
-    opts = {
-      log_level = 'DEBUG',
-    },
+    opts = { log_level = 'DEBUG' },
   },
 }
