@@ -1,23 +1,37 @@
 profile home {
-    output "LG Electronics LG ULTRAGEAR 508BNGU0N119" {
-        mode 2560x1440@179.959Hz
-        position 1440,1080
+    # Top center — HDMI-A-1
+    output "LG Electronics LG ULTRAGEAR 606BNTE0Y865" {
+        mode 2560x1440@143.991Hz
+        position 1440,0
         transform normal
     }
-    output "LG Electronics LG ULTRAGEAR 410NTWG86233" {
-        mode 2560x1440@143.973Hz
-        position 4000,887
-        transform 270
+
+    # Middle center — DP-4
+    output "LG Electronics LG ULTRAGEAR 601BNRK48574" {
+        mode 2560x1440@179.959Hz
+        position 1440,1440
+        transform normal
     }
+
+    # Bottom center — HDMI-A-3
+    output "LG Electronics LG ULTRAGEAR 508BNGU0N119" {
+        mode 2560x1440@143.991Hz
+        position 1440,2880
+        transform normal
+    }
+
+    # Left portrait — HDMI-A-2
     output "LG Electronics LG ULTRAGEAR 407NTEP51236" {
         mode 2560x1440@99.946Hz
-        position 0,887
+        position 0,2400
         transform 90
     }
-    output "Ancor Communications Inc VS278 FBLMQS084061" {
-        mode 1920x1080@60Hz
-        position 2080,0
-        transform normal
+
+    # Right portrait — DP-5
+    output "LG Electronics LG ULTRAGEAR 410NTWG86233" {
+        mode 2560x1440@143.973Hz
+        position 4000,2400
+        transform 270
     }
 }
 
