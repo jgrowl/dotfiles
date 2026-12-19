@@ -7,6 +7,12 @@
 # Platform specific variables
 if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific 
 
+    # if [[ "$(tty)" == "/dev/tty1" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+    #   export WLR_DRM_DEVICES=/dev/dri/by-path/pci-0000:0e:00.0-card
+    #   export WLR_NO_HARDWARE_CURSORS=1
+    #   exec sway -d
+    # fi
+
     ## I am turning this off temporarily so I can access shell for nvidia drivers.
     ## This will start sway automatically when I boot up debian for the first time.
     #if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
