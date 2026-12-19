@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -u
+
+# Default host comes from local chezmoi data (data.cryptunlock.oliphant.host),
+# which keeps LAN addresses out of the public dotfiles repository.
+HOST="${1:-{{ dig "cryptunlock" "oliphant" "host" "" . }}}"
+: "${HOST:?usage: $(basename "$0") HOST (or set data.cryptunlock.oliphant.host in chezmoi.toml)}"
+USER="${SSH_USER:-root}"
+PORT="${SSH_PORT:-22}"
+INTERVAL="${INTERVAL:-2}"
+KNOWN_HOSTS="${HOME}/.ssh/known_hosts-initramfs"
+
+mkdir -p "${HOME}/.ssh"
+touch "$KNOWN_HOSTS"
+chmod 600 "$KNOWN_HOSTS"
+
+echo "Waiting for ${HOST}:${PORT} ..."
+
+# Wait until SSH is actually listening.
+while ! timeout 2 bash -c ":</dev/tcp/${HOST}/${PORT}" 2>/dev/null; do
+    printf '.'
+    sleep "$INTERVAL"
+done
+
+echo
+echo "Initramfs SSH is reachable. Connecting..."
+
+ssh \
+    -t \
+    -o ConnectTimeout=5 \
+    -o ConnectionAttempts=1 \
+    -o StrictHostKeyChecking=accept-new \
+    -o UserKnownHostsFile="$KNOWN_HOSTS" \
+    -p "$PORT" \
+    "${USER}@${HOST}" \
+    cryptroot-unlock
+
+rc=$?
+
+echo
+
+if [[ $rc -eq 0 || $rc -eq 255 ]]; then
+    echo "Unlock SSH session ended."
+    echo "If the LUKS passphrase was accepted, oliphant should now be continuing its boot."
+else
+    echo "SSH exited with status ${rc}."
+    echo "The disk may not have been unlocked."
+    exit "$rc"
+fi
