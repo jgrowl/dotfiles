@@ -1,0 +1,2 @@
+--extractor-args youtube:player_client=default,-android_sdkless
+-f bv*+ba/b
