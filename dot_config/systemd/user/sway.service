@@ -7,7 +7,7 @@
 #[Service]
 #Type=simple
 ##ExecStart=/usr/local/bin/sway-session
-##ExecStart=/home/jon/.local/bin/sway-session
+##ExecStart=%h/.local/bin/sway-session
 ## Always attach to tty1
 #StandardInput=tty
 #TTYPATH=/dev/tty1

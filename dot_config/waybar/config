@@ -44,7 +44,7 @@
   "custom/displays": {
     "format": "",
     "tooltip": "Display settings",
-    "on-click": "/home/jon/.local/share/chezmoi/scripts/toggle-wdisplays",
+    "on-click": "$HOME/.local/share/chezmoi/scripts/toggle-wdisplays",
     "interval": 0
   },
 
@@ -55,8 +55,8 @@
       "default": ["", "", ""]
     },
     "scroll-step": 2,
-    "on-click-release": "/home/jon/.local/share/chezmoi/scripts/toggle-pwvucontrol",
-    "on-click-right-release": "/home/jon/.local/share/chezmoi/scripts/toggle-helvum"
+    "on-click-release": "$HOME/.local/share/chezmoi/scripts/toggle-pwvucontrol",
+    "on-click-right-release": "$HOME/.local/share/chezmoi/scripts/toggle-helvum"
   },
 
   "network": {
@@ -75,15 +75,15 @@
   },
 
   "custom/gpu": {
-	  "exec": "/home/jon/.config/waybar/scripts/nvidia_gpu.sh",
+	  "exec": "$HOME/.config/waybar/scripts/nvidia_gpu.sh",
 	  "interval": 2,
 	  "return-type": "json",
 	  "tooltip": true,
 	  "format": "{icon} {}",
 	  "format-icons": ["▁","▂","▃","▄","▅","▆","▇","█"],
-	  "on-click": "/home/jon/.local/bin/toggle-nvtop",
-	  "on-click-middle": "/home/jon/.local/bin/toggle-nvidia-smi",
-	  "on-click-right": "/home/jon/.local/bin/toggle-glxgears-nvidia"
+	  "on-click": "$HOME/.local/bin/toggle-nvtop",
+	  "on-click-middle": "$HOME/.local/bin/toggle-nvidia-smi",
+	  "on-click-right": "$HOME/.local/bin/toggle-glxgears-nvidia"
   },
 
   "battery": {

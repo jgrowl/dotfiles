@@ -316,9 +316,9 @@ fi
 
 
 #exec /usr/bin/swayidle -w \
-#  lock '/usr/bin/swaylock -C /home/jon/.config/swaylock/config' \
+#  lock '/usr/bin/swaylock -C ~/.config/swaylock/config' \
 #  unlock 'swaymsg "output * dpms on"' \
-#  timeout 3600 '/usr/bin/swaylock -C /home/jon/.config/swaylock/config' \
+#  timeout 3600 '/usr/bin/swaylock -C ~/.config/swaylock/config' \
 #  timeout 7200 'swaymsg "output * dpms off"' \
 #  resume 'swaymsg "output * dpms on"' \
-#  before-sleep '/usr/bin/swaylock -C /home/jon/.config/swaylock/config'
+#  before-sleep '/usr/bin/swaylock -C ~/.config/swaylock/config'

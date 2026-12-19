@@ -18,7 +18,6 @@ then update the <address bus='X' device='Y'/> accordingly.
 
 
 or maybe
-root@keen:/home/jon/.local/share/chezmoi# 
 udevadm info -q path -n /dev/bus/usb/001/017 | sed -n 's#.*/1-\([0-9.]\+\).*#\1#p'
 3.1.1.1.2
 

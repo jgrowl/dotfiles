@@ -21,7 +21,7 @@ set $term foot
 #set $menu dmenu_path | wmenu | xargs swaymsg exec --
 # Make sure wofi can see Flatpak desktop files
 #set $menu wofi --show drun
-set $menu /home/jon/bin/wofi-drun
+set $menu ~/bin/wofi-drun
 
 include /etc/sway/config-vars.d/*
 
@@ -29,7 +29,7 @@ include /etc/sway/config-vars.d/*
 #
 # Default wallpaper (more resolutions are available in /usr/share/backgrounds/sway/)
 #output * bg /usr/share/backgrounds/sway/Sway_Wallpaper_Blue_1920x1080.png fill
-#output * bg /home/jon/Pictures/wallpaper.png fill
+#output * bg ~/Pictures/wallpaper.png fill
 
 #
 # Example configuration:
@@ -55,7 +55,7 @@ include /etc/sway/config-vars.d/*
 
 # For Home use with specific monitor setup.
 # If I change graphic cards or something, this should assign to specific monitors
-exec_always --no-startup-id /home/jon/.local/share/chezmoi/scripts/sway-assign.sh
+exec_always --no-startup-id ~/.local/share/chezmoi/scripts/sway-assign.sh
 
 #exec_always systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE; systemctl --user restart swayidle.service
 #exec_always systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE; systemctl --user start swayidle.service
@@ -103,7 +103,7 @@ exec_always {
 # your displays after another 300 seconds, and turn your screens back on when
 # resumed. It will also lock your screen before your computer goes to sleep.
 #exec_always ~/.config/sway/scripts/start-swayidle.sh
-#exec_always --no-startup-id /home/jon/.local/share/chezmoi/scripts/sway-start-swayidle.sh
+#exec_always --no-startup-id ~/.local/share/chezmoi/scripts/sway-start-swayidle.sh
 ## NOTE: Nothing to do here. There is a systemd swayidle service that handles swayidle
 
 ### Input configuration
@@ -155,19 +155,19 @@ input * {
     #bindsym $mod+Shift+Ctrl+space exec GDK_BACKEND=wayland ulauncher-toggle --no-extensions
 
     # Lock the system with password
-    bindsym $mod+Shift+Ctrl+l exec /usr/bin/swaylock -C /home/jon/.config/swaylock/config
+    bindsym $mod+Shift+Ctrl+l exec /usr/bin/swaylock -C ~/.config/swaylock/config
 
 
     # # TODO: This script doesn't release the mouse properly
     # # Toggle Aerox mouse between host and VM
-    # bindsym $mod+Shift+Ctrl+n exec --no-startup-id /home/jon/.local/share/chezmoi/scripts/toggle-vm-mouse.sh
+    # bindsym $mod+Shift+Ctrl+n exec --no-startup-id ~/.local/share/chezmoi/scripts/toggle-vm-mouse.sh
 
 
      # Attach Aerox to VM
-     #bindsym $mod+Shift+m exec --no-startup-id virsh -c qemu:///system attach-device win10 /home/jon/.config/libvirt/devices/aerox-mouse.xml --live
+     #bindsym $mod+Shift+m exec --no-startup-id virsh -c qemu:///system attach-device win10 ~/.config/libvirt/devices/aerox-mouse.xml --live
 
      # Detach Aerox (give it back to host)
-     #bindsym $mod+Shift+u exec --no-startup-id virsh -c qemu:///system detach-device win10 /home/jon/.config/libvirt/devices/aerox-mouse.xml --live
+     #bindsym $mod+Shift+u exec --no-startup-id virsh -c qemu:///system detach-device win10 ~/.config/libvirt/devices/aerox-mouse.xml --live
 
 
     # This section lets me turn off super key capture on my host for when I am doing super actions on another matching with a client.
@@ -192,7 +192,7 @@ input * {
     bindsym $mod+Ctrl+Shift+Return exec $term -e tmux new -As main
 
     # Start a tmux terminal for dotfiles
-    bindsym $mod+Ctrl+Alt+Shift+Return exec $term -e /home/jon/.local/share/chezmoi/scripts/tmux-dotfiles.sh
+    bindsym $mod+Ctrl+Alt+Shift+Return exec $term -e ~/.local/share/chezmoi/scripts/tmux-dotfiles.sh
 
     # Kill focused window
     bindsym $mod+Shift+q kill
