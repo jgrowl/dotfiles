@@ -7,3 +7,7 @@ scripts
 ansible/**
 ignore
 old
+
+{{ if not .useKanshi }}
+.config/kanshi/**
+{{ end }}
