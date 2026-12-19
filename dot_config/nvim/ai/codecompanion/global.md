@@ -74,3 +74,27 @@ These rules apply in every project and interaction unless a repository-specific 
 * Respect instructions identifying private files or directories.
 * Do not upload local files, repository contents, logs, or user data to external services unless explicitly authorized.
 * If a secret is discovered in tracked content, do not repeat it; identify its location and recommend appropriate remediation.
+
+## Protected secret stores
+
+These rules are absolute. They apply even when a task seems to require an exception; in that case, stop and ask me to perform the step myself.
+
+* Never run the 1Password CLI (`op`) in any form, including `op read`, `op run`, `op inject`, `op item`, `op signin`, and `op whoami`.
+* Never run wrappers that resolve 1Password secrets into a process environment, such as `run-with-llm-keys`, `run-with-avante`, or `gp-nvim`.
+* Never resolve, request, or guess the value behind an `op://` reference. Treat such references as opaque; editing the reference text itself is acceptable when the task requires it.
+* Never read, list, search, copy, hash, or transmit the contents of:
+  * `~/.ssh/` (private keys, `config`, `known_hosts`, `authorized_keys`);
+  * `~/.gnupg/`;
+  * 1Password data or configuration (`~/.config/op/`, `~/.op/`, `~/.config/1Password/`);
+  * keyrings and password stores (`~/.local/share/keyrings/`, `~/.password-store/`);
+  * credential files (`.netrc`, `.git-credentials`, `.docker/config.json`, `.cargo/credentials.toml`, `gh` host tokens, cloud-provider credentials, `.env` files, `*.pem`, `*.key`);
+  * browser profiles (`~/.mozilla/`, Chromium and Chrome profile directories);
+  * shell history files.
+* Do not inspect environment variables that hold secrets, such as `*_API_KEY`, `*_TOKEN`, or `*_SECRET`. Checking only whether one is set, without printing its value, is acceptable when the task requires it.
+* Never add private keys, tokens, or resolved secret values to the dotfiles repository. Secrets belong in 1Password and are retrieved at runtime.
+
+## Identifying information
+
+* Keep personal identifying information to the minimum a task requires.
+* Do not add names, email addresses, phone numbers, street addresses, LAN addresses, hostnames, serial numbers, or account identifiers to files or commit messages unless the task specifically requires them.
+* Prefer `$HOME`, `~`, or templating over hard-coded home-directory paths in new configuration.

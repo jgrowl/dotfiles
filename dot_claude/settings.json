@@ -1,0 +1,56 @@
+{
+  "theme": "dark",
+  "permissions": {
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Edit(~/.ssh/**)",
+      "Read(~/.gnupg/**)",
+      "Edit(~/.gnupg/**)",
+      "Read(~/.config/op/**)",
+      "Edit(~/.config/op/**)",
+      "Read(~/.op/**)",
+      "Read(~/.config/1Password/**)",
+      "Edit(~/.config/1Password/**)",
+      "Read(~/.local/share/keyrings/**)",
+      "Read(~/.password-store/**)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Read(~/.docker/config.json)",
+      "Read(~/.cargo/credentials.toml)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.aws/**)",
+      "Read(~/.kube/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.mozilla/**)",
+      "Read(~/.config/chromium/**)",
+      "Read(~/.config/google-chrome/**)",
+      "Read(~/.bash_history)",
+      "Read(~/.config/zsh/.zsh_history)",
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(**/id_rsa)",
+      "Read(**/id_ed25519)",
+      "Read(**/id_ecdsa)",
+      "Bash(op *)",
+      "Bash(run-with-llm-keys *)",
+      "Bash(run-with-avante *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/block-secrets.sh\"",
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Pre-commit secret check for this public dotfiles repository.
+#
+# Enabled with: git config core.hooksPath .githooks
+# Uses gitleaks when installed (apt install gitleaks); otherwise falls back to
+# a built-in scan of staged additions. Findings print file:line only, never
+# the matched value. Bypass a confirmed false positive with --no-verify.
+set -uo pipefail
+
+if command -v gitleaks >/dev/null 2>&1; then
+  if ! gitleaks git --pre-commit --staged --redact --no-banner; then
+    echo "pre-commit: gitleaks reported possible secrets; commit aborted." >&2
+    exit 1
+  fi
+fi
+
+status=0
+
+# Staged files whose names indicate key or credential material.
+key_names='(^|/)(id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx|kdbx)|\.env(\.[^/]*)?|\.netrc|\.git-credentials|credentials(\.toml|\.json)?)$'
+while IFS= read -r -d '' f; do
+  if [[ "$f" =~ $key_names && ! "$f" =~ \.env\.example$ ]]; then
+    echo "pre-commit: refusing to commit credential-like file: $f" >&2
+    status=1
+  fi
+done < <(git diff --cached --name-only -z --diff-filter=ACR)
+
+# Secret-shaped values in added lines.
+secret_re='-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|sk-ant-[A-Za-z0-9_-]{20,}|sk-(proj-)?[A-Za-z0-9]{32,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[abposr]-[A-Za-z0-9-]{10,}|(api[_-]?key|secret|token|passw(or)?d)["'\'']?[[:space:]]*[:=][[:space:]]*["'\''][^"'\''$({[:space:]]{12,}["'\'']'
+
+# Identifying details: reported as warnings, not blocking.
+ident_re='(^|[^0-9.])(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)|/home/[a-z_][a-z0-9_-]*/'
+
+while IFS=$'\t' read -r kind loc; do
+  if [[ "$kind" == SECRET ]]; then
+    echo "pre-commit: possible secret at $loc (value not shown)" >&2
+    status=1
+  else
+    echo "pre-commit: warning: identifying detail (LAN address or home path) at $loc" >&2
+  fi
+done < <(
+  # Patterns go through ENVIRON because awk -v would rewrite backslash escapes.
+  git diff --cached -U0 --no-color --diff-filter=ACMR |
+    SECRET_RE="$secret_re" IDENT_RE="$ident_re" awk '
+    BEGIN { s = ENVIRON["SECRET_RE"]; i = ENVIRON["IDENT_RE"] }
+    /^\+\+\+ b\// { file = substr($0, 7); next }
+    /^@@/ { split($3, a, ","); line = substr(a[1], 2) - 1; next }
+    /^\+/ {
+      line++
+      text = substr($0, 2)
+      if (text ~ s) print "SECRET\t" file ":" line
+      else if (text ~ i) print "IDENT\t" file ":" line
+    }'
+)
+
+if [[ $status -ne 0 ]]; then
+  echo "pre-commit: commit aborted. Remove the material, or use --no-verify only for a confirmed false positive." >&2
+fi
+exit $status
