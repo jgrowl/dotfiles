@@ -12,7 +12,7 @@ RestartSec=2
 # Environment=OLLAMA_MODELS=%h/.ollama/models
 # Environment=OLLAMA_NUM_PARALLEL=1
 #
-Environment=OLLAMA_USE_CUDA=1 
+#Environment=OLLAMA_USE_CUDA=1 
 #Environment=OLLAMA_DEBUG=1
 #
 
