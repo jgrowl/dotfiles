@@ -3,28 +3,49 @@
 # only installed when missing, never upgraded (use `sysupgrade` for that), and
 # no services are restarted.
 
-- name: Select packages for this machine
-  ansible.builtin.set_fact:
-    apt_packages_selected: >-
-      {{ (apt_packages_common
-          + (apt_packages_cpu[hw.cpu.vendor] | default([]))
-          + (apt_packages_gpu_amd if hw.gpu.amd else [])
-          + (apt_packages_gpu_intel if hw.gpu.intel else [])
-          + (apt_packages_gpu_nvidia if hw.gpu.nvidia else [])
-          + (apt_packages_gaming if machine_features.gaming else [])
-          + (apt_packages_gaming_mesa
-             if machine_features.gaming and (hw.gpu.amd or hw.gpu.intel) else [])
-          + (apt_packages_gaming_nvidia
-             if machine_features.gaming and hw.gpu.nvidia else [])
-          + (apt_packages_vm_host if machine_features.vm_host else [])
-          + (apt_packages_vm_guest[hw.virt] | default([])))
-         | unique }}
-  tags: [always]
-
 - name: Read installed packages
   ansible.builtin.package_facts:
     manager: apt
-  tags: [plan]
+  tags: [always]
+
+- name: Select packages for this machine
+  vars:
+    f: "{{ machine_features }}"
+    desktop: "{{ f.desktop | bool }}"
+    gaming: "{{ (f.desktop | bool) and (f.gaming | bool) }}"
+    mesa: "{{ hw.gpu.amd or hw.gpu.intel }}"
+    # NVIDIA packages only when a card is present AND opted in for compute.
+    nvidia: "{{ hw.gpu.nvidia and (f.nvidia_compute | bool) }}"
+    docker_ce: "{{ 'docker-ce' in ansible_facts.packages }}"
+  ansible.builtin.set_fact:
+    apt_packages_selected: >-
+      {{ (apt_packages_base
+          + (apt_packages_cpu[hw.cpu.vendor] | default([]))
+          + (apt_packages_desktop if desktop else [])
+          + (apt_packages_dev if f.dev | bool else [])
+          + (apt_packages_gpu_amd if hw.gpu.amd else [])
+          + (apt_packages_gpu_nvidia if nvidia else [])
+          + (apt_packages_gpu_nvidia_dev if nvidia and f.dev | bool else [])
+          + (apt_packages_gpu_mesa_desktop if mesa and desktop else [])
+          + (apt_packages_gaming if gaming else [])
+          + (apt_packages_gaming_mesa if gaming and mesa else [])
+          + (apt_packages_containers if f.containers | bool and not docker_ce else [])
+          + (apt_packages_vm_host if f.vm_host | bool else [])
+          + (apt_packages_vm_guest[hw.virt] | default([])))
+         | unique }}
+    apt_packages_manual_selected: >-
+      {{ apt_packages_manual.base
+         + (apt_packages_manual.desktop if desktop else []) }}
+    debian_unstable_gaming: "{{ gaming }}"
+    debian_unstable_nvidia: "{{ nvidia }}"
+  tags: [always]
+
+- name: Check for the ollama binary
+  ansible.builtin.stat:
+    path: /usr/local/bin/ollama
+  register: debian_unstable_ollama
+  when: machine_features.ollama | bool
+  tags: [always]
 
 - name: Show package plan
   ansible.builtin.debug:
@@ -39,6 +60,16 @@
            | map('regex_replace', ':.*$', '')
            | reject('in', ansible_facts.packages.keys())
            | list }}
+      install_by_hand: >-
+        {{ (apt_packages_manual_selected
+            | reject('in', ansible_facts.packages.keys()) | list)
+           + (['ollama (https://ollama.com/download)']
+              if (machine_features.ollama | bool)
+                 and not debian_unstable_ollama.stat.exists else []) }}
+      notes: >-
+        {{ ['docker-ce is installed; Debian docker packages are skipped']
+           if (machine_features.containers | bool)
+              and 'docker-ce' in ansible_facts.packages else [] }}
   tags: [plan]
 
 - name: List foreign architectures
@@ -47,28 +78,33 @@
   register: debian_unstable_foreign_archs
   changed_when: false
   check_mode: false
-  when: machine_features.gaming
+  when: debian_unstable_gaming | bool
 
 - name: Enable the i386 architecture for 32-bit game libraries
   ansible.builtin.command:
     cmd: dpkg --add-architecture i386
   register: debian_unstable_add_i386
   when:
-    - machine_features.gaming
+    - debian_unstable_gaming | bool
     - "'i386' not in debian_unstable_foreign_archs.stdout_lines"
+
+- name: Configure third-party apt sources
+  ansible.builtin.include_tasks: third_party.yml
 
 - name: Refresh apt cache
   ansible.builtin.apt:
     update_cache: true
-    cache_valid_time: "{{ 0 if debian_unstable_add_i386 is changed else 3600 }}"
+    cache_valid_time: >-
+      {{ 0 if (debian_unstable_add_i386 is changed
+               or debian_unstable_sources_changed | bool) else 3600 }}
 
 - name: Check that the NVIDIA driver is available from apt
   ansible.builtin.command:
-    cmd: apt-cache policy nvidia-driver
+    cmd: apt-cache policy nvidia-kernel-dkms
   register: debian_unstable_nvidia_policy
   changed_when: false
   check_mode: false
-  when: hw.gpu.nvidia
+  when: debian_unstable_nvidia | bool
 
 - name: Require contrib and non-free components for NVIDIA
   ansible.builtin.assert:
@@ -76,10 +112,10 @@
       - "'Candidate:' in debian_unstable_nvidia_policy.stdout"
       - "'Candidate: (none)' not in debian_unstable_nvidia_policy.stdout"
     fail_msg: >-
-      nvidia-driver is not installable. Add "contrib non-free non-free-firmware"
+      The NVIDIA driver is not installable. Add "contrib non-free non-free-firmware"
       to the Components line in /etc/apt/sources.list.d/debian.sources, then re-run.
     quiet: true
-  when: hw.gpu.nvidia
+  when: debian_unstable_nvidia | bool
 
 - name: Install packages
   ansible.builtin.apt:

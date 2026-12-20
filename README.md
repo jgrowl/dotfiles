@@ -32,34 +32,73 @@ See sway config for bindings
 
 `ssh-keygen -t ed25519 -C "your_email@example.com"`
 
-## install basic deps
+## New machine: bootstrap.sh (once)
 
-`apt install git zoxide fzf`
+As your normal user (needs sudo):
 
-env `GITHUB_USERNAME=jgrowl sh -c "$(curl -fsLS get.chezmoi.io/lb)" -- init --apply git@github.com:$GITHUB_USERNAME/dotfiles.git`
+    bash -c "$(curl -fsSL https://raw.githubusercontent.com/jgrowl/dotfiles/main/bootstrap.sh)"
+
+It installs git, curl, ansible and chezmoi, clones this repo with chezmoi
+(asking the machine's feature questions), then runs `dotfiles-sync`. From an
+existing clone, run `./bootstrap.sh` instead.
+
+## Any time: dotfiles-sync
+
+    dotfiles-sync --plan   # show what would change, change nothing
+    dotfiles-sync          # pull, regenerate chezmoi config, apply dotfiles, run ansible
+
+Safe to run whenever, on any machine. It pulls only by fast-forward and skips
+the pull when the repo has local changes. Options: `--no-pull`,
+`--dotfiles-only`, `--system-only`.
 
 ## Per-machine configuration
 
-`chezmoi init` asks once per machine for features that cannot be detected
-(kanshi, gaming, VM passthrough host) and detects hardware with
-`scripts/detect-hardware.sh` (GPU vendors, which GPU drives the display, CPU
-vendor, VM guest). Everything is stored in the local, untracked
-`~/.config/chezmoi/chezmoi.toml`; no hostnames are needed in this repo.
-`.chezmoiignore` and the `.tmpl` files use this data, so NVIDIA tools, PRIME
-offload helpers, steam, and VM files only deploy where they apply.
+`chezmoi init` asks once per machine for features that cannot be detected and
+detects hardware with `scripts/detect-hardware.sh` (GPU vendors, which GPU
+drives the display, CPU vendor, VM guest). Everything is stored in the local,
+untracked `~/.config/chezmoi/chezmoi.toml`; no hostnames are needed in this
+repo.
 
-Re-run `chezmoi init` after changing hardware or to pick up new prompts.
-Change a feature later by editing `~/.config/chezmoi/chezmoi.toml`.
+| Flag | Effect |
+|---|---|
+| `desktop` | sway session, GUI apps, audio, fonts, desktop config files. Off: shell, tmux, nvim and CLI tools only |
+| `useKanshi`, `gaming` | asked only on desktops |
+| `dev` | compilers, build tools, `-dev` headers (plus CUDA toolkit with `nvidiaCompute`) |
+| `containers` | Debian docker (left alone if `docker-ce` is installed) |
+| `ollama` | deploys the ollama user service; the binary is installed by hand |
+| `nvidiaCompute` | asked only when an NVIDIA card is detected: headless driver, CUDA runtime, `nvidia-smi` |
+| `vmHost` | libvirt, looking-glass, scream, USB passthrough helpers |
+
+The NVIDIA desktop driver (OpenGL/Vulkan/X stack) is never installed; displays
+run on AMD/Intel. An NVIDIA card without `nvidiaCompute` gets no NVIDIA
+packages or tools, which suits a card reserved for VM passthrough.
+
+Typical machines: a desktop (`desktop`, `gaming`, `dev`), a headless NVIDIA
+compute box (`nvidiaCompute`, `ollama`, `dev`), and a container host
+(`containers`).
+
+`.chezmoiignore` and the `.tmpl` files use this data, so desktop config, NVIDIA
+tools, PRIME offload helpers, steam, and VM files only deploy where they apply.
+
+`dotfiles-sync` re-runs `chezmoi init` each time, so hardware changes and new
+prompts are picked up automatically. Change a feature later by editing
+`~/.config/chezmoi/chezmoi.toml`. Settings in that file survive regeneration
+only if `.chezmoi.toml.tmpl` carries them over, so add new settings there.
 
 ## System setup (ansible)
 
-    ansible/bootstrap.sh --plan   # show detected hardware, features, missing packages
-    ansible/bootstrap.sh          # apply (asks for sudo)
+`dotfiles-sync` runs this as its last step; it can also be run alone:
+
+    ansible/run.sh --plan   # show detected hardware, features, missing packages
+    ansible/run.sh          # apply (asks for sudo)
 
 Safe to re-run at any time: it only installs missing packages from the groups
 this machine needs (`ansible/group_vars/all.yml`), never upgrades, and never
 restarts sway. NVIDIA machines need `contrib non-free non-free-firmware` in
-the apt sources.
+the apt sources. Third-party apt sources (1Password, LibreWolf) are added only
+when a selected package needs them; packages with no apt source (yazi, zoom,
+ulauncher, ollama) are listed by `--plan` under `install_by_hand`. Sway and
+keyd setup only run on desktops.
 
 ## Upgrading without crashing sway
 

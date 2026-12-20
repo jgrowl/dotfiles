@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Bootstrap or re-apply this machine's system configuration. Safe to re-run:
-# it installs missing packages only (never upgrades), never restarts sway,
-# and installs the apt session guard plus `sysupgrade`.
+# Apply this machine's system configuration with ansible. Safe to run at any
+# time: it installs missing packages only (never upgrades), never restarts
+# sway, and installs the apt session guard plus `sysupgrade`. Usually run via
+# `dotfiles-sync`, which also updates the repo and dotfiles first.
 #
 # Usage:
-#   bootstrap.sh [-u USER] [--no-ask-pass] [--check|--dry-run] [--plan]
+#   run.sh [-u USER] [--no-ask-pass] [--check|--dry-run] [--plan]
 #
-# Hardware is detected by scripts/detect-hardware.sh. Feature flags (gaming,
-# vmHost) come from USER's chezmoi data; run `chezmoi init` first on a new
-# machine. Without chezmoi data, all features default to off.
+# Hardware is detected by scripts/detect-hardware.sh. Feature flags (desktop,
+# gaming, dev, containers, ollama, vmHost) come from USER's chezmoi data; run
+# `chezmoi init` first on a new machine. Without chezmoi data, all features
+# default to off.
 
 USER_ARG="${SUDO_USER:-$(id -un)}"
 
@@ -114,7 +116,10 @@ if [[ -n "$chezmoi_bin" ]] && chezmoi_json="$(as_user "$chezmoi_bin" data --form
   python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-features = {"gaming": bool(d.get("gaming", False)), "vm_host": bool(d.get("vmHost", False))}
+keys = {"desktop": "desktop", "gaming": "gaming", "dev": "dev",
+        "containers": "containers", "ollama": "ollama",
+        "nvidia_compute": "nvidiaCompute", "vm_host": "vmHost"}
+features = {k: bool(d.get(v, False)) for k, v in keys.items()}
 json.dump({"machine_features": features}, open(sys.argv[1], "w"))
 ' "$VARS_FILE" <<<"$chezmoi_json"
 else

@@ -1,424 +1,238 @@
 # Apt packages, grouped so each machine installs only what it needs.
 # roles/debian_unstable combines them using detected hardware (`hw`, from
-# scripts/detect-hardware.sh) and `machine_features` (from chezmoi data,
-# passed by bootstrap.sh). Installing never upgrades already-installed
-# packages; use `sysupgrade` for upgrades.
+# scripts/detect-hardware.sh) and `machine_features` (chezmoi data passed
+# by ansible/run.sh). Packages are only installed when missing, never
+# upgraded; use `sysupgrade` for upgrades. Core packages that Debian always
+# installs, and libraries pulled in as dependencies, are deliberately not
+# listed.
 
 machine_features:
+  desktop: false
   gaming: false
+  dev: false
+  containers: false
+  ollama: false
+  nvidia_compute: false
   vm_host: false
 
-# Installed on every machine.
-apt_packages_common:
-  - 1password
+# Every machine: headless tools.
+apt_packages_base:
   - 1password-cli
-  - 7zip
-  - adduser
-  - alsa-utils
   - ansible
   - apparmor-utils
-  - apt
   - apt-file
   - apt-listchanges
-  - apt-utils
-  - ardour
-  - base-files
-  - base-passwd
-  - bash
-  - bash-completion
-  - bc
-  - bind9-dnsutils
-  - bind9-host
-  - binutils
-  - binutils-dev
-  - blender
-  - bsdutils
-  - build-essential
-  - busybox
-  - bzip2
-  - ca-certificates
-  - cava
-  - clipman
-  - cmake
-  - console-setup
-  - coreutils
-  - cpio
-  - cron
-  - cron-daemon-common
+  - extrepo
+  - sudo
+  - linux-headers-amd64
+  - dkms
+  - firmware-misc-nonfree
+  - firmware-iwlwifi
+  - linux-cpupower
   - cryptsetup
-  - cryptsetup-initramfs
+  - lvm2
+  - gocryptfs
+  - dosfstools
+  - exfatprogs
+  - ntfs-3g
+  - systemd-coredump
+  - systemd-timesyncd
+  - pciutils
+  - usbutils
+  - psmisc
+  - lsof
+  - htop
+  - zsh
+  - bash-completion
+  - tmux
+  - vim
+  - zoxide
+  - chezmoi
+  - fzf
+  - fd-find
+  - ripgrep
+  - tree
+  - jq
+  - bc
+  - file
+  - locate
+  - powerline
+  - ncurses-term
+  - man-db
+  - manpages
+  - locales
+  - git
   - curl
-  - dash
-  - dbus
+  - wget
+  - openssh-client
+  - rsync
+  - sshfs
+  - unison
+  - restic
+  - bind9-dnsutils
+  - inetutils-telnet
+  - netcat-traditional
+  - tcpdump
+  - traceroute
+  - 7zip
+  - bzip2
+  - unzip
+  - xz-utils
+  - zstd
+  - util-linux-extra
+  - python3
+  - python3-pip
+  - python3-venv
+  - pipx
+  - ffmpeg
+  - imagemagick
+  - poppler-utils
+
+# machine_features.desktop: sway session, audio, GUI apps.
+apt_packages_desktop:
+  - sway
+  - swayidle
+  - swaylock
+  - swayimg
+  - waybar
+  - wofi
+  - hyprland
+  - xwayland
+  - xorg
+  - xdg-desktop-portal
+  - xdg-desktop-portal-wlr
+  - xdg-user-dirs
+  - xdg-utils
+  - grim
+  - grimshot
+  - slurp
+  - wl-clipboard
+  - clipman
+  - wtype
+  - wdisplays
+  - wayland-utils
+  - edid-decode
+  - wayvnc
   - dbus-x11
   - dconf-cli
   - dconf-service
-  - debconf
-  - debconf-i18n
-  - debhelper
-  - debian-archive-keyring
-  - debian-faq
-  - debianutils
-  - diffutils
-  - discover
-  - dkms
-  - dmidecode
-  - dmsetup
-  - doc-debian
-  - dosfstools
-  - dpkg
-  - dpkg-dev
-  - e2fsprogs
-  - edid-decode
-  - exfatprogs
-  - extrepo
-  - fd-find
-  - fdisk
-  - ffmpeg
-  - file
-  - findutils
-  - firmware-iwlwifi
-  - firmware-misc-nonfree
-  - flatpak
+  - gsettings-desktop-schemas
+  - gnome-themes-extra
+  - papirus-icon-theme
+  - qtwayland5
   - fonts-dejavu-core
   - fonts-font-awesome
   - fonts-jetbrains-mono
   - fonts-noto-color-emoji
   - fonts-powerline
   - fonts-roboto
-  - fzf
-  - g++
-  - gcc
-  - gcc-12-base
-  - gettext-base
-  - gimp
-  - git
-  - gnome-themes-extra
-  - gocryptfs
-  - gpg
-  - gpgv
-  - grep
-  - grim
-  - grimshot
-  - groff-base
-  - grub-common
-  - grub-efi-amd64
-  - gsettings-desktop-schemas
-  - gzip
+  - pipewire
+  - pipewire-jack
+  - pipewire-pulse
+  - wireplumber
+  - alsa-utils
+  - pulseaudio-utils
+  - pavucontrol
+  - pamix
+  - pamixer
+  - pulsemixer
   - helvum
-  - hostname
-  - htop
+  - cava
+  - ardour
   - hydrogen
-  - hyprland
-  - ifupdown
-  - imagemagick
-  - inetutils-telnet
-  - init
-  - initramfs-tools
-  - init-system-helpers
-  - inkscape
-  - installation-report
-  - iproute2
-  - iputils-ping
-  - isc-dhcp-client
-  - isc-dhcp-common
-  - jq
+  - lilv-utils
+  - mpv
+  - obs-studio
+  - obs-plugins
   - kdenlive
-  - keyboard-configuration
-  - kmod
-  - krb5-locales
-  - laptop-detect
-  - less
-  - libacl1
+  - blender
+  - gimp
+  - inkscape
+  - v4l2loopback-dkms
+  - v4l-utils
+  - vulkan-tools
+  - flatpak
+  - 1password
+  - librewolf
+
+# machine_features.dev: toolchains and headers.
+apt_packages_dev:
+  - build-essential
+  - gcc
+  - g++
+  - make
+  - cmake
+  - meson
+  - pkgconf
+  - pkg-config
+  - llvm
+  - binutils
+  - binutils-dev
+  - debhelper
+  - dpkg-dev
+  - patchelf
+  - scdoc
+  - tk-dev
+  - qtwayland5-dev-tools
+  - wayland-protocols
+  - vulkan-utility-libraries-dev
+  - lv2-dev
+  - librust-pipewire-dev
   - libaml-dev
-  - libapparmor1
-  - libapt-pkg6.0
-  - libargon2-1
   - libasound2-dev
-  - libattr1
-  - libaudit1
-  - libaudit-common
-  - libblkid1
-  - libbpf1
-  - libbsd0
-  - libbz2-1.0
   - libbz2-dev
-  - libc6
   - libcairo2-dev
-  - libcap2
-  - libcap2-bin
-  - libcap-ng0
-  - libc-bin
-  - libcom-err2
-  - libcrypt1
-  - libcryptsetup12
-  - libdebconfclient0
-  - libdevmapper1.02.1
   - libdrm-dev
-  - libedit2
-  - libegl1-mesa-dev
   - libegl-dev
-  - libfdisk1
-  - libffi8
+  - libegl1-mesa-dev
   - libffi-dev
-  - libfontconfig1-dev
   - libfontconfig-dev
+  - libfontconfig1-dev
   - libfreetype-dev
-  - libgcc-s1
-  - libgcrypt20
-  - libgdk-pixbuf-2.0-0
-  - libgdk-pixbuf2.0-bin
-  - libgdk-pixbuf2.0-common
-  - libgl1-mesa-dev
   - libgl-dev
-  - libgles2-mesa-dev
+  - libgl1-mesa-dev
   - libgles-dev
-  - libglib2.0-bin
+  - libgles2-mesa-dev
   - libglvnd-dev
-  - libgmp10
   - libgnutls28-dev
-  - libgpg-error0
-  - libgssapi-krb5-2
-  - libgtk2.0-0t64
-  - libidn2-0
-  - libip4tc2
-  - libjansson4
   - libjansson-dev
-  - libjpeg62-turbo
   - libjpeg-dev
-  - libjson-c5
-  - libk5crypto3
-  - libkeyutils1
-  - libkmod2
-  - libkrb5-3
-  - libkrb5support0
-  - liblinux-usermod-perl
-  - liblocale-gettext-perl
-  - liblockfile-bin
-  - liblz4-1
-  - liblzma5
   - liblzma-dev
   - liblzo2-dev
-  - libmd0
-  - libmnl0
-  - libmount1
   - libncurses-dev
-  - libncursesw6
   - libneatvnc-dev
-  - libnewt0.52
-  - libnftables1
-  - libnftnl11
-  - libnss-systemd
-  - libp11-kit0
-  - libpam0g
   - libpam0g-dev
-  - libpam-modules
-  - libpam-modules-bin
-  - libpam-runtime
-  - libpam-systemd
-  - libpcre2-8-0
   - libpipewire-0.3-dev
   - libpixman-1-dev
-  - libpng16-16t64
-  - libpopt0
-  - libproc2-0
   - libpulse-dev
-  - libqt5waylandclient5
   - libqt5waylandclient5-dev
-  - libqt5waylandcompositor5
   - libqt5waylandcompositor5-dev
   - libreadline-dev
-  - librewolf
-  - librust-pipewire-dev
   - libsamplerate0-dev
   - libsasl2-dev
-  - libseccomp2
-  - libselinux1
-  - libsemanage2
-  - libsemanage-common
-  - libsepol2
-  - libslang2
-  - libsmartcols1
+  - libspice-protocol-dev
   - libsqlite3-dev
-  - libss2
   - libssl-dev
-  - libstdc++6
-  - libsystemd0
-  - libsystemd-shared
-  - libtasn1-6
-  - libtext-charwidth-perl
-  - libtext-iconv-perl
-  - libtext-wrapi18n-perl
-  - libtinfo6
-  - libtirpc-common
   - libturbojpeg0-dev
-  - libudev1
   - libudev-dev
-  - libunistring2
-  - libuuid1
-  - libvpx9
   - libvpx-dev
-  - libvulkan1
   - libwayland-dev
   - libx11-dev
   - libx11-xcb-dev
-  - libxcb1-dev
-  - libxcb-cursor0
-  - libxcb-keysyms1
-  - libxcb-shm0
   - libxcb-shm0-dev
   - libxcb-xfixes0-dev
-  - libxcb-xkb1
+  - libxcb1-dev
   - libxcursor-dev
   - libxi-dev
   - libxinerama-dev
-  - libxkbcommon0
   - libxkbcommon-dev
-  - libxkbcommon-x11-0
   - libxml2-dev
   - libxmlsec1-dev
   - libxpresent-dev
   - libxrandr-dev
   - libxss-dev
-  - libxtables12
-  - libxxhash0
-  - libzstd1
-  - lilv-utils
-  - linux-cpupower
-  - linux-headers-amd64
-  - linux-image-amd64
-  - llvm
-  - locales
-  - locate
-  - login
-  - logrotate
-  - logsave
-  - lsof
-  - lv2-dev
-  - lvm2
-  - make
-  - man-db
-  - manpages
-  - mawk
-  - media-types
-  - meson
-  - mime-support
-  - mount
-  - mpv
-  - nano
-  - ncurses-base
-  - ncurses-bin
-  - ncurses-term
-  - netbase
-  - netcat-traditional
   - nettle-dev
-  - nftables
-  - ntfs-3g
-  - obs-plugins
-  - obs-studio
-  - openssh-client
-  - os-prober
-  - pamix
-  - pamixer
-  - papirus-icon-theme
-  - passwd
-  - patchelf
-  - pavucontrol
-  - pciutils
-  - perl
-  - perl-base
-  - pipewire
-  - pipewire-audio-client-libraries
-  - pipewire-jack
-  - pipewire-pulse
-  - pipx
-  - pkgconf
-  - pkg-config
-  - poppler-utils
-  - powerline
-  - procps
-  - psmisc
-  - pulseaudio-utils
-  - pulsemixer
-  - python3
-  - python3-pip
-  - python3-reportbug
-  - python3-venv
-  - qtwayland5
-  - qtwayland5-dev-tools
-  - readline-common
-  - reportbug
-  - restic
-  - ripgrep
-  - rsync
-  - scdoc
-  - sed
-  - sensible-utils
-  - shim-signed
-  - slurp
-  - sshfs
-  - sudo
-  - sway
-  - swayidle
-  - swayimg
-  - swaylock
-  - systemd
-  - systemd-coredump
-  - systemd-sysv
-  - systemd-timesyncd
-  - sysvinit-utils
-  - tar
-  - task-english
-  - tasksel
-  - tasksel-data
-  - tcpdump
-  - tk-dev
-  - tmux
-  - traceroute
-  - tree
-  - tzdata
-  - ucf
-  - udev
-  - ulauncher
-  - unison
-  - unzip
-  - usbutils
-  - usr-is-merged
-  - util-linux
-  - util-linux-extra
-  - v4l2loopback-dkms
-  - v4l-utils
-  - vim
-  - vim-common
-  - vim-tiny
-  - vulkan-tools
-  - vulkan-utility-libraries-dev
-  - wamerican
-  - waybar
-  - wayland-protocols
-  - wayland-utils
-  - wayvnc
-  - wdisplays
-  - wget
-  - whiptail
-  - wireplumber
-  - wl-clipboard
-  - wofi
-  - wtype
-  - xdg-desktop-portal
-  - xdg-desktop-portal-wlr
-  - xdg-user-dirs
-  - xdg-utils
-  - xorg
-  - xwayland
-  - xz-utils
-  - yazi
-  - zlib1g
   - zlib1g-dev
-  - zoom
-  - zoxide
-  - zsh
-  - zstd
 
 # Keyed by hw.cpu.vendor.
 apt_packages_cpu:
@@ -427,21 +241,31 @@ apt_packages_cpu:
   intel:
     - intel-microcode
 
-# When an AMD GPU is present.
+# AMD GPU present (any machine).
 apt_packages_gpu_amd:
   - firmware-amd-graphics
-  - mesa-vulkan-drivers
 
-# When an Intel GPU is present.
-apt_packages_gpu_intel:
-  - mesa-vulkan-drivers
-
-# When an NVIDIA GPU is present (needs contrib/non-free components).
+# NVIDIA GPU present and machine_features.nvidia_compute: headless driver and
+# CUDA runtime for compute (contrib/non-free). The desktop driver with the
+# GL/X stack is deliberately never installed: displays run on AMD/Intel, and an
+# NVIDIA card without nvidia_compute (for example one reserved for VM
+# passthrough) gets no NVIDIA packages at all.
 apt_packages_gpu_nvidia:
-  - nvidia-driver
+  - nvidia-kernel-dkms
+  - nvidia-smi
+  - libcuda1
+  - firmware-nvidia-gsp
+  - nvidia-persistenced
+
+# nvidia_compute and dev.
+apt_packages_gpu_nvidia_dev:
   - nvidia-cuda-toolkit
 
-# machine_features.gaming (requires the i386 architecture).
+# AMD or Intel GPU present and desktop.
+apt_packages_gpu_mesa_desktop:
+  - mesa-vulkan-drivers
+
+# machine_features.gaming (requires desktop; enables i386).
 apt_packages_gaming:
   - steam-installer
   - gamemode
@@ -453,14 +277,16 @@ apt_packages_gaming:
   - libgl1:i386
   - libvulkan1:i386
 
-# machine_features.gaming with an AMD or Intel GPU.
+# gaming with an AMD or Intel GPU.
 apt_packages_gaming_mesa:
   - libgl1-mesa-dri:i386
   - mesa-vulkan-drivers:i386
 
-# machine_features.gaming with an NVIDIA GPU.
-apt_packages_gaming_nvidia:
-  - nvidia-driver-libs:i386
+# machine_features.containers: Debian docker. Skipped when docker-ce is installed.
+apt_packages_containers:
+  - docker.io
+  - docker-compose
+  - docker-buildx
 
 # machine_features.vm_host (VM passthrough host).
 apt_packages_vm_host:
@@ -484,3 +310,12 @@ apt_packages_vm_guest:
     - qemu-guest-agent
   oracle:
     - virtualbox-guest-utils
+
+# Not available from any apt source; `ansible/run.sh --plan` reports them
+# when missing so they can be installed by hand.
+apt_packages_manual:
+  base:
+    - yazi
+  desktop:
+    - ulauncher
+    - zoom

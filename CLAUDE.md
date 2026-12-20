@@ -8,6 +8,7 @@ Treat everything committed here as published.
 * `dot_*`, `executable_*`, `private_*` names follow chezmoi source-state attributes; the target is `~/<name without prefixes>`.
 * `.chezmoiignore` lists source entries that are never deployed (`README.md`, `CLAUDE.md`, `scripts`, `ansible/**`, ...). Patterns match target paths.
 * `scripts/` and `ansible/` are run manually; they are not deployed by chezmoi.
+* Entry points: `bootstrap.sh` (fresh machine, once) and `dotfiles-sync` (`dot_local/bin/`, any time: pull, `chezmoi init`, `chezmoi apply`, `ansible/run.sh`). Do not run them without being asked; they change `$HOME` and the system.
 * `dot_config/nvim/ai/codecompanion/*.md` are the shared assistant rule files; `dot_claude/CLAUDE.md` imports `global.md` from its deployed location.
 * `dot_claude/settings.json` and `dot_claude/hooks/` hold Claude Code's secret-access guards.
 

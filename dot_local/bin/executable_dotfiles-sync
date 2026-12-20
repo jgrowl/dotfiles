@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# dotfiles-sync: bring this machine in line with the dotfiles repo.
+# Safe to run at any time, on any machine:
+#
+#   1. Pull the repo (fast-forward only; skipped with local changes).
+#   2. Regenerate the chezmoi config: re-detects hardware and asks only about
+#      feature flags this machine has not answered yet.
+#   3. Apply dotfiles (chezmoi apply).
+#   4. Apply system configuration (ansible/run.sh: installs missing packages,
+#      never upgrades, never restarts sway). Asks for sudo.
+#
+# First-time setup of a fresh machine is bootstrap.sh in the repo root.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: dotfiles-sync [OPTIONS]
+
+  --plan            Show what would change; change nothing
+  --no-pull         Do not pull the repo first
+  --dotfiles-only   Skip the system (ansible) step
+  --system-only     Skip the pull and dotfiles steps
+  -h, --help        Show this help
+EOF
+}
+
+plan=0
+pull=1
+dotfiles=1
+system=1
+while (($#)); do
+  case "$1" in
+    --plan) plan=1 ;;
+    --no-pull) pull=0 ;;
+    --dotfiles-only) system=0 ;;
+    --system-only) pull=0; dotfiles=0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "dotfiles-sync: unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+step() { printf '\n==> %s\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+
+if ! src="$(chezmoi source-path 2>/dev/null)" || [[ ! -d "$src" ]]; then
+  echo "dotfiles-sync: chezmoi is not initialised; run bootstrap.sh first." >&2
+  exit 1
+fi
+
+if ((pull)); then
+  step "Repository ($src)"
+  if ! git -C "$src" rev-parse --verify --quiet '@{u}' >/dev/null; then
+    note "no upstream branch; skipping pull"
+  elif [[ -n "$(git -C "$src" status --porcelain)" ]]; then
+    note "local changes present; skipping pull (commit or stash them, then re-run)"
+  elif ((plan)); then
+    git -C "$src" fetch --quiet
+    incoming="$(git -C "$src" log --oneline 'HEAD..@{u}')"
+    if [[ -n "$incoming" ]]; then
+      note "would fast-forward:"
+      printf '%s\n' "$incoming" | sed 's/^/      /'
+      note "(the plan below reflects the current checkout, not these commits)"
+    else
+      note "up to date"
+    fi
+  elif ! git -C "$src" pull --ff-only --quiet; then
+    note "pull failed (diverged from upstream?); continuing with the local checkout"
+  else
+    note "up to date with $(git -C "$src" rev-parse --abbrev-ref '@{u}')"
+  fi
+fi
+
+if ((dotfiles)); then
+  step "Machine config (chezmoi init)"
+  if ((plan)); then
+    note "would regenerate ~/.config/chezmoi/chezmoi.toml (hardware + new flags)"
+  else
+    chezmoi init
+    note "regenerated"
+  fi
+
+  step "Dotfiles (chezmoi apply)"
+  if ((plan)); then
+    changes="$(chezmoi status)"
+    if [[ -n "$changes" ]]; then
+      note "would change (A added, M modified, D deleted, R script run):"
+      printf '%s\n' "$changes" | sed 's/^/      /'
+      note "details: chezmoi diff"
+    else
+      note "no changes"
+    fi
+  else
+    chezmoi apply
+    note "applied"
+  fi
+fi
+
+if ((system)); then
+  step "System (ansible)"
+  if ((plan)); then
+    "$src/ansible/run.sh" --plan
+  else
+    "$src/ansible/run.sh"
+  fi
+fi

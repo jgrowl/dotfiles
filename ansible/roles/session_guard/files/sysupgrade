@@ -43,7 +43,7 @@ if ((!dry && EUID != 0)); then
 fi
 
 if [[ ! -r "$PATTERNS" ]]; then
-  echo "sysupgrade: $PATTERNS is missing; run the ansible bootstrap." >&2
+  echo "sysupgrade: $PATTERNS is missing; run dotfiles-sync (or ansible/run.sh)." >&2
   exit 1
 fi
 

@@ -8,10 +8,25 @@
     never stored in the repository.
 */ -}}
 {{- $hw := output "sh" (joinPath .chezmoi.sourceDir "scripts/detect-hardware.sh") | fromJson -}}
-{{- $useKanshi := promptBoolOnce . "useKanshi" "Use kanshi for output profiles" false -}}
-{{- $gaming := promptBoolOnce . "gaming" "Gaming machine (steam and 32-bit graphics)" false -}}
+{{- $desktop := promptBoolOnce . "desktop" "Desktop machine (sway session and GUI apps)" false -}}
+{{- /* Desktop-only questions are not asked on headless machines. */ -}}
+{{- $useKanshi := false -}}
+{{- $gaming := false -}}
+{{- if $desktop -}}
+{{-   $useKanshi = promptBoolOnce . "useKanshi" "Use kanshi for output profiles" false -}}
+{{-   $gaming = promptBoolOnce . "gaming" "Gaming machine (steam and 32-bit graphics)" false -}}
+{{- end -}}
+{{- $dev := promptBoolOnce . "dev" "Development tools (compilers and headers)" false -}}
+{{- $containers := promptBoolOnce . "containers" "Container host (docker)" false -}}
+{{- $ollama := promptBoolOnce . "ollama" "Runs ollama (user service)" false -}}
+{{- /* Asked only when an NVIDIA card is detected. Without it, NVIDIA cards get
+       no driver or tools (for example a card reserved for VM passthrough). */ -}}
+{{- $nvidiaCompute := false -}}
+{{- if $hw.gpu.nvidia -}}
+{{-   $nvidiaCompute = promptBoolOnce . "nvidiaCompute" "Install the headless NVIDIA driver for compute (CUDA)" false -}}
+{{- end -}}
 {{- $vmHost := promptBoolOnce . "vmHost" "VM passthrough host (libvirt and looking-glass)" false -}}
-{{- $data := dict "useKanshi" $useKanshi "gaming" $gaming "vmHost" $vmHost "hw" $hw -}}
+{{- $data := dict "desktop" $desktop "useKanshi" $useKanshi "gaming" $gaming "dev" $dev "containers" $containers "ollama" $ollama "nvidiaCompute" $nvidiaCompute "vmHost" $vmHost "hw" $hw -}}
 {{- if hasKey . "cryptunlock" -}}
 {{-   $data = set $data "cryptunlock" .cryptunlock -}}
 {{- end -}}

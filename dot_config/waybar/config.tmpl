@@ -7,7 +7,7 @@
   "modules-left": ["sway/workspaces", "sway/mode"],
   "modules-center": ["sway/window"],
   "modules-right": [
-{{- if or .hw.gpu.amd .hw.gpu.nvidia }}
+{{- if or .hw.gpu.amd (and .hw.gpu.nvidia (get . "nvidiaCompute")) }}
     "custom/gpu",
 {{- end }}
     "custom/displays",
@@ -75,8 +75,10 @@
   "memory": {
     "format": "🧠 {used}GiB"
   },
-{{- /* Usage for every host-driven GPU (AMD via sysfs, NVIDIA via nvidia-smi); boot GPU first. */}}
-{{- if or .hw.gpu.amd .hw.gpu.nvidia }}
+{{- /* Usage for every host-driven GPU (AMD via sysfs, NVIDIA via nvidia-smi); boot GPU first.
+       NVIDIA counts only with nvidiaCompute, which installs its headless driver. */}}
+{{- $nvidia := and .hw.gpu.nvidia (get . "nvidiaCompute") }}
+{{- if or .hw.gpu.amd $nvidia }}
 
   "custom/gpu": {
 	  "exec": "$HOME/.config/waybar/scripts/gpu_usage.sh",
@@ -86,11 +88,8 @@
 	  "format": "{icon} {}",
 	  "format-icons": ["▁","▂","▃","▄","▅","▆","▇","█"],
 	  "on-click": "$HOME/.local/bin/toggle-nvtop"
-{{- if .hw.gpu.nvidia }},
+{{- if $nvidia }},
 	  "on-click-middle": "$HOME/.local/bin/toggle-nvidia-smi"
-{{- end }}
-{{- if and .hw.gpu.nvidia (ne .hw.gpu.primary "nvidia") }},
-	  "on-click-right": "$HOME/.local/bin/toggle-glxgears-nvidia"
 {{- end }}
   },
 {{- end }}

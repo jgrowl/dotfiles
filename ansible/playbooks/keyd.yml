@@ -1,6 +1,7 @@
+# Desktop machines only (machine_features.desktop).
 - hosts: localhost
   connection: local
   become: true
   roles:
-    - keyd
-
+    - role: keyd
+      when: machine_features.desktop | bool

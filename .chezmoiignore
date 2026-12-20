@@ -1,4 +1,5 @@
 README.md
+bootstrap.sh
 CLAUDE.md
 INSTALL.md
 lib
@@ -8,15 +9,50 @@ ansible/**
 ignore
 old
 
+{{- /* Machine facts come from .chezmoi.toml.tmpl (detected hw + feature flags). */}}
+
+{{ if not .desktop }}
+# Desktop only: sway session, GUI app config, and GUI user services.
+# Shell, tmux, nvim, git and CLI tools deploy everywhere.
+.config/alacritty/**
+.config/environment.d/**
+.config/foot/**
+.config/gtk-3.0/**
+.config/gtk-4.0/**
+.config/kdeglobals
+.config/sway/**
+.config/swaylock/**
+.config/waybar/**
+.config/wayvnc/**
+.config/wofi/**
+.config/systemd/user/1password.service
+.config/systemd/user/discord.service
+.config/systemd/user/gammastep.service
+.config/systemd/user/sway.service
+.config/systemd/user/sway-session.target
+.config/systemd/user/swayidle.service
+.config/systemd/user/waybar.service
+.local/bin/digikam-appimage
+.local/bin/grimshot-dated
+.local/bin/start-waybar.sh
+.local/bin/sway-session
+.local/bin/toggle-*
+.local/bin/whisper-mic
+.local/share/applications/**
+bin/wofi-drun
+{{ end }}
+
 {{ if not .useKanshi }}
 .config/kanshi/**
 .config/systemd/user/kanshi.service
 {{ end }}
 
-{{- /* Machine facts come from .chezmoi.toml.tmpl (detected hw + feature flags). */}}
-{{- $nvidia := .hw.gpu.nvidia }}
-{{- /* Hybrid: an NVIDIA card is present but another GPU drives the display (PRIME offload). */}}
-{{- $hybrid := and .hw.gpu.nvidia (ne .hw.gpu.primary "nvidia") }}
+{{ if not .ollama }}
+.config/systemd/user/ollama.service
+{{ end }}
+{{- /* NVIDIA counts only when a card is present AND nvidiaCompute installs its
+       (headless) driver. A card without it, e.g. for VM passthrough, is ignored. */}}
+{{- $nvidia := and .hw.gpu.nvidia (get . "nvidiaCompute") }}
 
 {{ if not (or .hw.gpu.amd $nvidia) }}
 # Waybar GPU usage module (AMD and NVIDIA)
@@ -24,22 +60,19 @@ old
 {{ end }}
 
 {{ if not $nvidia }}
-# NVIDIA monitoring tools
+# NVIDIA monitoring tools (work with the headless driver)
 .local/bin/toggle-nvidia-smi
 .local/bin/toggle-nvitop
 {{ end }}
 
-{{ if not $hybrid }}
-# PRIME render-offload helpers for running apps on a secondary NVIDIA GPU
+# PRIME render-offload helpers. They need NVIDIA's OpenGL/Vulkan desktop
+# driver, which is never installed (NVIDIA is for headless compute only), so
+# they are kept for reference but not deployed.
 .local/share/applications/Alacritty.desktop
 .local/bin/glxgears-nvidia
 .local/bin/toggle-glxgears-nvidia
 .local/bin/toggle-vkube-nvidia
-{{ end }}
-
-{{ if or (not $hybrid) (not .gaming) }}
 .local/bin/steam-nvidia
-{{ end }}
 
 {{ if not .gaming }}
 .config/systemd/user/steam.service

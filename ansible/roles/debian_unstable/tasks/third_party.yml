@@ -1,0 +1,60 @@
+---
+# Third-party apt sources, added only when a selected package needs them.
+# Sets debian_unstable_sources_changed when any source was added.
+
+- name: Enable the LibreWolf repository with extrepo
+  ansible.builtin.command:
+    cmd: extrepo enable librewolf
+    creates: /etc/apt/sources.list.d/extrepo_librewolf.sources
+  register: debian_unstable_librewolf_source
+  when: "'librewolf' in apt_packages_selected"
+
+# Same keyring path and source file as the 1Password package writes itself, so
+# its postinst rewrite is identical. A second definition of this repository with
+# a different Signed-By would make apt refuse to run.
+- name: Configure the 1Password repository
+  when: "'1password' in apt_packages_selected or '1password-cli' in apt_packages_selected"
+  block:
+    - name: Check for the 1Password keyring
+      ansible.builtin.stat:
+        path: /usr/share/keyrings/1password-archive-keyring.gpg
+      register: debian_unstable_1password_keyring
+
+    - name: Download the 1Password signing key
+      ansible.builtin.get_url:
+        url: https://downloads.1password.com/linux/keys/1password.asc
+        dest: /usr/share/keyrings/1password-archive-keyring.asc
+        mode: "0644"
+      register: debian_unstable_1password_key
+
+    - name: Install the dearmored 1Password keyring
+      ansible.builtin.shell:
+        cmd: >-
+          gpg --dearmor < /usr/share/keyrings/1password-archive-keyring.asc
+          > /usr/share/keyrings/1password-archive-keyring.gpg
+      when: >-
+        debian_unstable_1password_key is changed
+        or not (debian_unstable_1password_keyring.stat.exists | default(false))
+      changed_when: true
+
+    - name: Add the 1Password apt source
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/1password.sources
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          # This file is automatically added and configured by the 1Password package. Modifications may be overwritten.
+          Types: deb
+          URIs: https://downloads.1password.com/linux/debian/amd64
+          Suites: stable
+          Components: main
+          Architectures: amd64
+          Signed-By: /usr/share/keyrings/1password-archive-keyring.gpg
+      register: debian_unstable_1password_source
+
+- name: Record whether apt sources changed
+  ansible.builtin.set_fact:
+    debian_unstable_sources_changed: >-
+      {{ (debian_unstable_librewolf_source is changed)
+         or (debian_unstable_1password_source is changed) }}
