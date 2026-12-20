@@ -196,6 +196,16 @@ return {
       desc = 'New AI chat with Claude Code',
     },
     {
+      '<leader>mg',
+      function()
+        -- Always a new chat, even if a Claude chat is open. Tools ask before
+        -- running in this chat.
+        require('codecompanion').chat { params = { adapter = 'glimmer' }, approval_mode = 'ask' }
+      end,
+      mode = 'n',
+      desc = 'New AI chat with Glimmer (local, run: glimmer start)',
+    },
+    {
       '<leader>mi',
       '<cmd>CodeCompanion<cr>',
       mode = { 'n', 'v' },
@@ -258,6 +268,27 @@ return {
             schema = {
               model = { default = 'qwen3-coder:30b-48k' },
               -- Context length comes from the model's Modelfile.
+            },
+          })
+        end,
+
+        -- Local Muse Glimmer on durendal via `glimmer start` (llama serve on the
+        -- GPU host's loopback, SSH-tunnelled to 127.0.0.1:18080 here). The key
+        -- file is created by `glimmer start` and lives outside the dotfiles.
+        -- No cloud fallback: the URL and key never point at a provider.
+        glimmer = function()
+          return require('codecompanion.adapters').extend('openai_compatible', {
+            name = 'glimmer',
+            formatted_name = 'Glimmer',
+            env = {
+              url = 'http://127.0.0.1:18080',
+              chat_url = '/v1/chat/completions',
+              models_endpoint = '/v1/models',
+              api_key = 'file:~/.config/codecompanion/glimmer-api-key',
+            },
+            opts = { stream = true, tools = true, vision = false },
+            schema = {
+              model = { default = 'muse-glimmer-1.5' },
             },
           })
         end,
