@@ -1,10 +1,20 @@
-apt_packages:
+# Apt packages, grouped so each machine installs only what it needs.
+# roles/debian_unstable combines them using detected hardware (`hw`, from
+# scripts/detect-hardware.sh) and `machine_features` (from chezmoi data,
+# passed by bootstrap.sh). Installing never upgrades already-installed
+# packages; use `sysupgrade` for upgrades.
+
+machine_features:
+  gaming: false
+  vm_host: false
+
+# Installed on every machine.
+apt_packages_common:
   - 1password
   - 1password-cli
   - 7zip
   - adduser
   - alsa-utils
-  - amd64-microcode
   - ansible
   - apparmor-utils
   - apt
@@ -22,7 +32,6 @@ apt_packages:
   - binutils
   - binutils-dev
   - blender
-  - bridge-utils
   - bsdutils
   - build-essential
   - busybox
@@ -68,7 +77,6 @@ apt_packages:
   - ffmpeg
   - file
   - findutils
-  - firmware-amd-graphics
   - firmware-iwlwifi
   - firmware-misc-nonfree
   - flatpak
@@ -80,8 +88,6 @@ apt_packages:
   - fonts-roboto
   - fzf
   - g++
-  - gamemode
-  - gamescope
   - gcc
   - gcc-12-base
   - gettext-base
@@ -138,7 +144,6 @@ apt_packages:
   - libbz2-1.0
   - libbz2-dev
   - libc6
-  - libc6:i386
   - libcairo2-dev
   - libcap2
   - libcap2-bin
@@ -159,16 +164,12 @@ apt_packages:
   - libfontconfig1-dev
   - libfontconfig-dev
   - libfreetype-dev
-  - libgamemode0
-  - libgamemodeauto0
   - libgcc-s1
   - libgcrypt20
   - libgdk-pixbuf-2.0-0
   - libgdk-pixbuf2.0-bin
   - libgdk-pixbuf2.0-common
-  - libgl1:i386
   - libgl1-mesa-dev
-  - libgl1-mesa-dri:i386
   - libgl-dev
   - libgles2-mesa-dev
   - libgles-dev
@@ -238,7 +239,6 @@ apt_packages:
   - libsepol2
   - libslang2
   - libsmartcols1
-  - libspice-protocol-dev
   - libsqlite3-dev
   - libss2
   - libssl-dev
@@ -256,13 +256,9 @@ apt_packages:
   - libudev-dev
   - libunistring2
   - libuuid1
-  - libvirt0
-  - libvirt-clients
-  - libvirt-daemon-system
   - libvpx9
   - libvpx-dev
   - libvulkan1
-  - libvulkan1:i386
   - libwayland-dev
   - libx11-dev
   - libx11-xcb-dev
@@ -297,18 +293,14 @@ apt_packages:
   - login
   - logrotate
   - logsave
-  - looking-glass-client
   - lsof
   - lv2-dev
   - lvm2
   - make
   - man-db
-  - mangohud
   - manpages
   - mawk
   - media-types
-  - mesa-vulkan-drivers
-  - mesa-vulkan-drivers:i386
   - meson
   - mime-support
   - mount
@@ -320,16 +312,12 @@ apt_packages:
   - netbase
   - netcat-traditional
   - nettle-dev
-  - nextcloud-desktop
   - nftables
   - ntfs-3g
-  - nvidia-cuda-toolkit
-  - nvidia-driver
   - obs-plugins
   - obs-studio
   - openssh-client
   - os-prober
-  - ovmf
   - pamix
   - pamixer
   - papirus-icon-theme
@@ -356,10 +344,6 @@ apt_packages:
   - python3-pip
   - python3-reportbug
   - python3-venv
-  - python3-virt-firmware
-  - qemu-guest-agent
-  - qemu-system-x86
-  - qemu-utils
   - qtwayland5
   - qtwayland5-dev-tools
   - readline-common
@@ -373,7 +357,6 @@ apt_packages:
   - shim-signed
   - slurp
   - sshfs
-  - steam-installer
   - sudo
   - sway
   - swayidle
@@ -408,8 +391,6 @@ apt_packages:
   - vim
   - vim-common
   - vim-tiny
-  - virt-manager
-  - virtualbox-guest-utils
   - vulkan-tools
   - vulkan-utility-libraries-dev
   - wamerican
@@ -438,3 +419,68 @@ apt_packages:
   - zoxide
   - zsh
   - zstd
+
+# Keyed by hw.cpu.vendor.
+apt_packages_cpu:
+  amd:
+    - amd64-microcode
+  intel:
+    - intel-microcode
+
+# When an AMD GPU is present.
+apt_packages_gpu_amd:
+  - firmware-amd-graphics
+  - mesa-vulkan-drivers
+
+# When an Intel GPU is present.
+apt_packages_gpu_intel:
+  - mesa-vulkan-drivers
+
+# When an NVIDIA GPU is present (needs contrib/non-free components).
+apt_packages_gpu_nvidia:
+  - nvidia-driver
+  - nvidia-cuda-toolkit
+
+# machine_features.gaming (requires the i386 architecture).
+apt_packages_gaming:
+  - steam-installer
+  - gamemode
+  - libgamemode0
+  - libgamemodeauto0
+  - gamescope
+  - mangohud
+  - libc6:i386
+  - libgl1:i386
+  - libvulkan1:i386
+
+# machine_features.gaming with an AMD or Intel GPU.
+apt_packages_gaming_mesa:
+  - libgl1-mesa-dri:i386
+  - mesa-vulkan-drivers:i386
+
+# machine_features.gaming with an NVIDIA GPU.
+apt_packages_gaming_nvidia:
+  - nvidia-driver-libs:i386
+
+# machine_features.vm_host (VM passthrough host).
+apt_packages_vm_host:
+  - bridge-utils
+  - libvirt0
+  - libvirt-clients
+  - libvirt-daemon-system
+  - looking-glass-client
+  - libspice-protocol-dev
+  - ovmf
+  - python3-virt-firmware
+  - qemu-system-x86
+  - qemu-utils
+  - virt-manager
+
+# Keyed by hw.virt (systemd-detect-virt) when running as a VM guest.
+apt_packages_vm_guest:
+  kvm:
+    - qemu-guest-agent
+  qemu:
+    - qemu-guest-agent
+  oracle:
+    - virtualbox-guest-utils

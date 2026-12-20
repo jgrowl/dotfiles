@@ -1,0 +1,44 @@
+#!/bin/sh
+# APT DPkg::Pre-Install-Pkgs hook (protocol version 2).
+#
+# While sway is running, refuse transactions that upgrade or downgrade an
+# installed package listed in /etc/sway-session-guard/packages. New installs
+# and removals are not affected. Fails open (allows the transaction) when sway
+# is not running, the pattern file is missing, or apt does not send version 2.
+#
+# Override for one run:  apt -o SwayGuard::Allow=true upgrade
+# Normal workflow:       sysupgrade  (defers these packages automatically)
+set -u
+
+patterns=/etc/sway-session-guard/packages
+
+if ! pgrep -x sway >/dev/null 2>&1 || [ ! -r "$patterns" ]; then
+  cat >/dev/null
+  exit 0
+fi
+
+re="^($(grep -Ev '^[[:space:]]*(#|$)' "$patterns" | paste -sd'|' -))$"
+
+# The regex goes through ENVIRON because awk -v would rewrite backslashes.
+GUARD_RE="$re" awk '
+  BEGIN { re = ENVIRON["GUARD_RE"]; in_config = 1 }
+  NR == 1 { version_ok = ($0 == "VERSION 2"); next }
+  in_config {
+    if ($0 == "") { in_config = 0; next }
+    if (tolower($0) ~ /^swayguard::allow=(1|true|yes|on)$/) allow = 1
+    next
+  }
+  # Fields: name old-version direction new-version action
+  NF >= 5 && $2 != "-" && ($3 == "<" || $3 == ">") && $5 ~ /\.deb$/ && $1 ~ re {
+    hits = hits "\n    " $1 "  " $2 " -> " $4
+  }
+  END {
+    if (!version_ok || hits == "" || allow) exit 0
+    msg = "\nsway-session-guard: sway is running; refusing to replace session-critical packages:" hits "\n\n"
+    msg = msg "  Upgrade everything else now:        sysupgrade\n"
+    msg = msg "  Finish later from a TTY, sway off:  sysupgrade --all\n"
+    msg = msg "  Override (re-login soon after):     apt -o SwayGuard::Allow=true ...\n"
+    printf "%s", msg > "/dev/stderr"
+    exit 1
+  }
+'

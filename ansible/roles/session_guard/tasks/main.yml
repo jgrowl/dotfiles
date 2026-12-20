@@ -1,0 +1,45 @@
+---
+# Protects a running sway session from apt replacing its graphics stack.
+# The hook script is installed before the apt.conf.d entry that calls it,
+# because apt aborts every transaction if a configured hook is missing.
+
+- name: Create session guard config directory
+  ansible.builtin.file:
+    path: /etc/sway-session-guard
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install session-critical package patterns
+  ansible.builtin.copy:
+    src: packages
+    dest: /etc/sway-session-guard/packages
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install apt session guard hook
+  ansible.builtin.copy:
+    src: sway-session-guard
+    dest: /usr/local/sbin/sway-session-guard
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install sysupgrade
+  ansible.builtin.copy:
+    src: sysupgrade
+    dest: /usr/local/bin/sysupgrade
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Register the session guard as an apt hook
+  ansible.builtin.copy:
+    src: 80sway-session-guard
+    dest: /etc/apt/apt.conf.d/80sway-session-guard
+    owner: root
+    group: root
+    mode: "0644"
+    validate: apt-config -c %s dump

@@ -59,9 +59,15 @@ wait_for_sockets() {
 #exec /usr/bin/sway --unsupported-gpu
 
 
-export WLR_DRM_DEVICES=/dev/dri/card0
-#export WLR_DRM_DEVICES=/dev/dri/card1
-exec /usr/bin/sway 
+# WLR_DRM_DEVICES is left unset so wlroots drives outputs on every GPU, using
+# the boot GPU for rendering. It is a colon-separated list, so /dev/dri/by-path
+# names (which contain colons) cannot be used in it directly.
+{{ if eq .hw.gpu.primary "nvidia" -}}
+# The proprietary NVIDIA driver drives the display on this machine.
+exec /usr/bin/sway --unsupported-gpu
+{{- else -}}
+exec /usr/bin/sway
+{{- end }}
 
 # #!/usr/bin/env sh
 # # Start a helper in the background that waits for Sway to be ready.

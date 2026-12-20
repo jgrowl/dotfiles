@@ -1,0 +1,4 @@
+// Installed by ansible (roles/session_guard). Refuses to upgrade graphics
+// packages underneath a running sway session; see /usr/local/sbin/sway-session-guard.
+DPkg::Pre-Install-Pkgs:: "/usr/local/sbin/sway-session-guard";
+DPkg::Tools::Options::/usr/local/sbin/sway-session-guard::Version "2";

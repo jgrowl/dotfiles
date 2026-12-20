@@ -1,0 +1,17 @@
+---
+# Detect hardware with the same script chezmoi uses, so ansible and the
+# dotfiles agree on what this machine has. Sets the `hw` fact.
+
+- name: Detect hardware
+  ansible.builtin.command:
+    cmd: "{{ role_path }}/../../../scripts/detect-hardware.sh"
+  become: false
+  changed_when: false
+  check_mode: false
+  register: machine_facts_detect
+  tags: [always]
+
+- name: Record hardware facts
+  ansible.builtin.set_fact:
+    hw: "{{ machine_facts_detect.stdout | from_json }}"
+  tags: [always]

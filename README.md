@@ -38,6 +38,43 @@ See sway config for bindings
 
 env `GITHUB_USERNAME=jgrowl sh -c "$(curl -fsLS get.chezmoi.io/lb)" -- init --apply git@github.com:$GITHUB_USERNAME/dotfiles.git`
 
+## Per-machine configuration
+
+`chezmoi init` asks once per machine for features that cannot be detected
+(kanshi, gaming, VM passthrough host) and detects hardware with
+`scripts/detect-hardware.sh` (GPU vendors, which GPU drives the display, CPU
+vendor, VM guest). Everything is stored in the local, untracked
+`~/.config/chezmoi/chezmoi.toml`; no hostnames are needed in this repo.
+`.chezmoiignore` and the `.tmpl` files use this data, so NVIDIA tools, PRIME
+offload helpers, steam, and VM files only deploy where they apply.
+
+Re-run `chezmoi init` after changing hardware or to pick up new prompts.
+Change a feature later by editing `~/.config/chezmoi/chezmoi.toml`.
+
+## System setup (ansible)
+
+    ansible/bootstrap.sh --plan   # show detected hardware, features, missing packages
+    ansible/bootstrap.sh          # apply (asks for sudo)
+
+Safe to re-run at any time: it only installs missing packages from the groups
+this machine needs (`ansible/group_vars/all.yml`), never upgrades, and never
+restarts sway. NVIDIA machines need `contrib non-free non-free-firmware` in
+the apt sources.
+
+## Upgrading without crashing sway
+
+Replacing sway, wlroots, mesa, libdrm, libinput, or NVIDIA userspace under a
+running sway session can crash it. Ansible installs:
+
+- `sysupgrade`: upgrades everything else while sway runs and defers those
+  packages. Finish from a TTY with sway stopped: `sysupgrade --all`.
+  `sysupgrade --dry-run` shows what would be deferred.
+- An apt hook that refuses such upgrades from plain `apt` while sway runs.
+  Override once with `sudo apt -o SwayGuard::Allow=true upgrade`.
+
+The package list is `/etc/sway-session-guard/packages`
+(source: `ansible/roles/session_guard/files/packages`).
+
 
 ## dependencies
 

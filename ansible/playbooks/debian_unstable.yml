@@ -2,5 +2,5 @@
   connection: local
   become: true
   roles:
+    - machine_facts
     - debian_unstable
-

@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# sysupgrade: apt upgrade that is safe to run inside a sway session.
+#
+# While sway is running, packages listed in /etc/sway-session-guard/packages
+# (sway, wlroots, mesa, libdrm, libinput, NVIDIA userspace, ...) are held for
+# the duration of the upgrade and everything else is upgraded. Finish the
+# deferred packages later from a TTY with sway stopped: `sysupgrade --all`.
+set -euo pipefail
+
+PATTERNS=/etc/sway-session-guard/packages
+orig_args=("$@")
+
+usage() {
+  cat <<'EOF'
+Usage: sysupgrade [OPTIONS]
+
+  --full         Use `apt full-upgrade` instead of `apt upgrade`
+  --all          Include session-critical packages even if sway is running
+  -y, --yes      Pass -y to apt
+  -n, --dry-run  Show what would be deferred; change nothing (no root needed)
+  -h, --help     Show this help
+EOF
+}
+
+mode=upgrade
+all=0
+dry=0
+apt_args=()
+while (($#)); do
+  case "$1" in
+    --full) mode=full-upgrade ;;
+    --all) all=1 ;;
+    -y|--yes) apt_args+=(-y) ;;
+    -n|--dry-run) dry=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "sysupgrade: unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+if ((!dry && EUID != 0)); then
+  exec sudo -- "$0" "${orig_args[@]}"
+fi
+
+if [[ ! -r "$PATTERNS" ]]; then
+  echo "sysupgrade: $PATTERNS is missing; run the ansible bootstrap." >&2
+  exit 1
+fi
+
+session=0
+pgrep -x sway >/dev/null 2>&1 && session=1
+
+re="^($(grep -Ev '^[[:space:]]*(#|$)' "$PATTERNS" | paste -sd'|' -))$"
+
+((dry)) || apt update
+
+native="$(dpkg --print-architecture)"
+deferred=()
+# `apt list --upgradable` lines: name/suite version arch [upgradable from: old]
+while read -r name arch; do
+  [[ "$name" =~ $re ]] || continue
+  if [[ "$arch" == "$native" || "$arch" == all ]]; then
+    deferred+=("$name")
+  else
+    deferred+=("$name:$arch")
+  fi
+done < <(apt list --upgradable 2>/dev/null | awk -F'[/ ]' 'NR > 1 && NF >= 4 { print $1, $4 }')
+
+if ((dry)); then
+  echo "sway running: $([[ $session == 1 ]] && echo yes || echo no)"
+  if ((${#deferred[@]})); then
+    echo "session-critical upgrades available (deferred while sway runs):"
+    printf '  %s\n' "${deferred[@]}"
+  else
+    echo "no session-critical upgrades available (based on the current apt cache)"
+  fi
+  exit 0
+fi
+
+if ((!session || all)); then
+  if ((session)); then
+    echo "sysupgrade: --all inside sway: graphics packages will be replaced under the" >&2
+    echo "running session. Log out and back in soon afterwards." >&2
+  fi
+  apt -o SwayGuard::Allow=true "${apt_args[@]}" "$mode"
+  exit 0
+fi
+
+if ((${#deferred[@]} == 0)); then
+  apt "${apt_args[@]}" "$mode"
+  exit 0
+fi
+
+# Hold only packages that are not already held, and release exactly those.
+mapfile -t already_held < <(apt-mark showhold)
+to_hold=()
+for pkg in "${deferred[@]}"; do
+  held=0
+  for h in "${already_held[@]}"; do
+    [[ "$h" == "$pkg" ]] && { held=1; break; }
+  done
+  ((held)) || to_hold+=("$pkg")
+done
+
+release() {
+  if ((${#to_hold[@]})); then
+    apt-mark unhold "${to_hold[@]}" >/dev/null
+  fi
+}
+trap release EXIT
+trap 'exit 130' INT TERM
+
+if ((${#to_hold[@]})); then
+  apt-mark hold "${to_hold[@]}" >/dev/null
+fi
+
+echo "sysupgrade: sway is running; deferring ${#deferred[@]} session-critical package(s)."
+apt "${apt_args[@]}" "$mode"
+
+echo
+echo "Deferred while sway is running:"
+printf '  %s\n' "${deferred[@]}"
+echo "Finish from a TTY after exiting sway:  sysupgrade --all"

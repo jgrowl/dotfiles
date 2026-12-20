@@ -1,0 +1,17 @@
+# Packages that must not be upgraded underneath a running sway session.
+# One extended regular expression per line, matched against the whole package
+# name (without architecture). Read by /usr/local/sbin/sway-session-guard and
+# /usr/local/bin/sysupgrade.
+#
+# Replacing these while sway runs leaves it with libraries that no longer
+# match the files on disk; sway has crashed (SIGABRT) after such an upgrade.
+sway
+libwlroots.*
+xwayland
+.*mesa.*
+libgbm.*
+libdrm.*
+libinput.*
+libseat.*
+libvulkan1
+.*nvidia.*

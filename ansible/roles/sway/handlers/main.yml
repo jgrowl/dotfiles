@@ -1,22 +1,7 @@
-# - name: Reload systemd
-#   become: true
-#   command: systemctl daemon-reload
-# 
-# - name: Restart sway instance
-#   command: systemctl restart "sway-tty1@{{ sway_user }}.service"
-#   become: true
-
 ---
+# No handler restarts sway: restarting the compositor kills the running
+# session. Changes to sway units take effect at the next login.
 - name: Reload systemd
   become: true
   ansible.builtin.systemd:
     daemon_reload: true
-
-# Restart Sway only if it is already running.
-# `systemctl try-restart` does nothing when the unit is inactive,
-# avoiding an unexpected takeover of tty1 during an Ansible run.
-- name: Restart sway on tty1
-  become: true
-  ansible.builtin.command:
-    cmd: "systemctl try-restart sway-tty1@{{ sway_user }}.service"
-  changed_when: true

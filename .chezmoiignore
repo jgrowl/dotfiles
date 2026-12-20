@@ -10,4 +10,48 @@ old
 
 {{ if not .useKanshi }}
 .config/kanshi/**
+.config/systemd/user/kanshi.service
+{{ end }}
+
+{{- /* Machine facts come from .chezmoi.toml.tmpl (detected hw + feature flags). */}}
+{{- $nvidia := .hw.gpu.nvidia }}
+{{- /* Hybrid: an NVIDIA card is present but another GPU drives the display (PRIME offload). */}}
+{{- $hybrid := and .hw.gpu.nvidia (ne .hw.gpu.primary "nvidia") }}
+
+{{ if not (or .hw.gpu.amd $nvidia) }}
+# Waybar GPU usage module (AMD and NVIDIA)
+.config/waybar/scripts/gpu_usage.sh
+{{ end }}
+
+{{ if not $nvidia }}
+# NVIDIA monitoring tools
+.local/bin/toggle-nvidia-smi
+.local/bin/toggle-nvitop
+{{ end }}
+
+{{ if not $hybrid }}
+# PRIME render-offload helpers for running apps on a secondary NVIDIA GPU
+.local/share/applications/Alacritty.desktop
+.local/bin/glxgears-nvidia
+.local/bin/toggle-glxgears-nvidia
+.local/bin/toggle-vkube-nvidia
+{{ end }}
+
+{{ if or (not $hybrid) (not .gaming) }}
+.local/bin/steam-nvidia
+{{ end }}
+
+{{ if not .gaming }}
+.config/systemd/user/steam.service
+{{ end }}
+
+{{ if not .vmHost }}
+# VM passthrough host: libvirt devices, looking-glass, USB passthrough, scream audio
+.config/libvirt/**
+.config/looking-glass/**
+.local/bin/looking-glass-client-safe
+.local/bin/vm_usb
+.local/bin/vm_usb_2
+.local/bin/vm_usb_state
+.config/systemd/user/scream.service
 {{ end }}

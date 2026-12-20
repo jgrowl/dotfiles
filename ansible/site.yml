@@ -1,3 +1,6 @@
+# The session guard is installed first so it already protects a running sway
+# session during the package installation that follows.
+- import_playbook: playbooks/session_guard.yml
 - import_playbook: playbooks/debian_unstable.yml
 - import_playbook: playbooks/sway.yml
 - import_playbook: playbooks/keyd.yml

@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Usage:
-#   bootstrap.sh [-u USER] [--no-ask-pass] [--check|--dry-run]
+# Bootstrap or re-apply this machine's system configuration. Safe to re-run:
+# it installs missing packages only (never upgrades), never restarts sway,
+# and installs the apt session guard plus `sysupgrade`.
 #
-# Defaults to the original login user when invoked via sudo,
-# otherwise to the current user.
+# Usage:
+#   bootstrap.sh [-u USER] [--no-ask-pass] [--check|--dry-run] [--plan]
+#
+# Hardware is detected by scripts/detect-hardware.sh. Feature flags (gaming,
+# vmHost) come from USER's chezmoi data; run `chezmoi init` first on a new
+# machine. Without chezmoi data, all features default to off.
 
 USER_ARG="${SUDO_USER:-$(id -un)}"
 
 ASK_PASS_ARGS=(-K)
 CHECK_ARGS=()
+PLAN=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -33,6 +39,11 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
 
+    --plan)
+      PLAN=1
+      shift
+      ;;
+
     -h|--help)
       cat <<EOF
 Usage: $0 [OPTIONS]
@@ -45,6 +56,9 @@ Options:
 
   --check
   --dry-run           Run Ansible in check mode and show diffs
+
+  --plan              Show detected hardware, features, and missing
+                      packages without changing anything (no sudo needed)
 
   -h, --help          Show this help
 EOF
@@ -72,8 +86,52 @@ fi
 if [[ "$USER_ARG" == "root" ]]; then
   echo "Refusing to configure Sway for root." >&2
   echo "Specify the intended user explicitly, for example:" >&2
-  echo "  $0 -u jon" >&2
+  echo "  $0 -u <user>" >&2
   exit 1
+fi
+
+# Run a command as USER_ARG, also when this script itself runs under sudo.
+as_user() {
+  if [[ "$(id -un)" == "$USER_ARG" ]]; then
+    "$@"
+  else
+    sudo -u "$USER_ARG" -H -- "$@"
+  fi
+}
+
+# Read feature flags from USER_ARG's chezmoi data into an extra-vars file.
+VARS_FILE="$(mktemp)"
+trap 'rm -f "$VARS_FILE"' EXIT
+echo '{}' > "$VARS_FILE"
+
+user_home="$(getent passwd "$USER_ARG" | cut -d: -f6)"
+chezmoi_bin="$(command -v chezmoi || true)"
+if [[ -z "$chezmoi_bin" && -x "$user_home/.local/bin/chezmoi" ]]; then
+  chezmoi_bin="$user_home/.local/bin/chezmoi"
+fi
+
+if [[ -n "$chezmoi_bin" ]] && chezmoi_json="$(as_user "$chezmoi_bin" data --format json 2>/dev/null)"; then
+  python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+features = {"gaming": bool(d.get("gaming", False)), "vm_host": bool(d.get("vmHost", False))}
+json.dump({"machine_features": features}, open(sys.argv[1], "w"))
+' "$VARS_FILE" <<<"$chezmoi_json"
+else
+  echo ">> chezmoi data not available for ${USER_ARG}; feature flags default to off." >&2
+  echo ">> Run 'chezmoi init' first to choose features for this machine." >&2
+fi
+
+if (( PLAN )); then
+  echo ">> PLAN: detecting hardware and listing missing packages (no changes)"
+  ansible-playbook \
+    -i hosts.ini \
+    site.yml \
+    --tags plan \
+    -e ansible_become=false \
+    -e "sway_user=${USER_ARG}" \
+    -e "@${VARS_FILE}"
+  exit
 fi
 
 echo ">> Running Ansible for user: ${USER_ARG}"
@@ -86,46 +144,6 @@ ansible-playbook \
   -i hosts.ini \
   site.yml \
   -e "sway_user=${USER_ARG}" \
+  -e "@${VARS_FILE}" \
   "${ASK_PASS_ARGS[@]}" \
   "${CHECK_ARGS[@]}"
-
-# #!/usr/bin/env bash
-# set -euo pipefail
-# 
-# # Usage: bootstrap.sh [-u USER] [--no-ask-pass]
-# # Defaults to the account you’re logged in as.
-# USER_ARG="$(id -un)"
-# ASK_PASS="-K"
-# 
-# while [[ $# -gt 0 ]]; do
-#   case "$1" in
-#     -u|--user) USER_ARG="$2"; shift 2 ;;
-#     --no-ask-pass) ASK_PASS=""; shift ;;
-#     -h|--help)
-#       echo "Usage: $0 [-u USER] [--no-ask-pass]"
-#       exit 0
-#       ;;
-#     *) echo "Unknown arg: $1" >&2; exit 2 ;;
-#   esac
-# done
-# 
-# # cd to this script’s directory (the ansible folder)
-# cd "$(dirname "$0")"
-# 
-# # sanity checks
-# command -v ansible-playbook >/dev/null || {
-#   echo "ansible-playbook not found. Try: sudo apt install ansible" >&2
-#   exit 1
-# }
-# 
-# # Run the play
-# echo ">> Running Ansible for user: ${USER_ARG}"
-# # ansible-playbook ${ASK_PASS} playbooks/debian_unstable.yml -e "sway_user=${USER_ARG}"
-# # ansible-playbook ${ASK_PASS} playbooks/sway.yml -e "sway_user=${USER_ARG}"
-# #
-# #
-# #ansible-playbook -i hosts.ini site.yml -e "sway_user=${USER_ARG}" -e "sway_session_path=/usr/local/bin/sway-session" ${ASK_PASS}
-# ansible-playbook -i hosts.ini site.yml -e "sway_user=${USER_ARG}" -e "sway_session_path=/usr/local/bin/sway-session" ${ASK_PASS}
-# 
-# 
-# 

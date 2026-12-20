@@ -24,9 +24,6 @@
       - video
     append: true
 
-- name: Ensure getty@tty1 is enabled
-  become: true
-  ansible.builtin.systemd:
-    name: getty@tty1.service
-    enabled: true
-    state: started
+# This role deliberately never starts, stops, or restarts getty@tty1 or any
+# sway unit: sway-tty1@.service conflicts with getty@tty1, so changing either
+# can take over the VT of a running session.

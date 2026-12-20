@@ -7,7 +7,9 @@
   "modules-left": ["sway/workspaces", "sway/mode"],
   "modules-center": ["sway/window"],
   "modules-right": [
+{{- if or .hw.gpu.amd .hw.gpu.nvidia }}
     "custom/gpu",
+{{- end }}
     "custom/displays",
     "pulseaudio",
     "network",
@@ -73,18 +75,25 @@
   "memory": {
     "format": "🧠 {used}GiB"
   },
+{{- /* Usage for every host-driven GPU (AMD via sysfs, NVIDIA via nvidia-smi); boot GPU first. */}}
+{{- if or .hw.gpu.amd .hw.gpu.nvidia }}
 
   "custom/gpu": {
-	  "exec": "$HOME/.config/waybar/scripts/nvidia_gpu.sh",
+	  "exec": "$HOME/.config/waybar/scripts/gpu_usage.sh",
 	  "interval": 2,
 	  "return-type": "json",
 	  "tooltip": true,
 	  "format": "{icon} {}",
 	  "format-icons": ["▁","▂","▃","▄","▅","▆","▇","█"],
-	  "on-click": "$HOME/.local/bin/toggle-nvtop",
-	  "on-click-middle": "$HOME/.local/bin/toggle-nvidia-smi",
+	  "on-click": "$HOME/.local/bin/toggle-nvtop"
+{{- if .hw.gpu.nvidia }},
+	  "on-click-middle": "$HOME/.local/bin/toggle-nvidia-smi"
+{{- end }}
+{{- if and .hw.gpu.nvidia (ne .hw.gpu.primary "nvidia") }},
 	  "on-click-right": "$HOME/.local/bin/toggle-glxgears-nvidia"
+{{- end }}
   },
+{{- end }}
 
   "battery": {
     "format": "{icon} {capacity}%",
