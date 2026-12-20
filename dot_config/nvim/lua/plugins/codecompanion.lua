@@ -88,6 +88,13 @@ local function show_error(message)
   end)
 end
 
+-- Per-call approval function for Glimmer chats; loaded on first tool call.
+local function glimmer_hook(tool_name, original)
+  return function(tool, tools)
+    return require('config.glimmer_tools').approval_hook(tool_name, original)(tool, tools)
+  end
+end
+
 return {
   'olimorris/codecompanion.nvim',
 
@@ -151,6 +158,16 @@ return {
       end,
     })
 
+    -- Glimmer chats always use the `ask` approval mode, including chats switched
+    -- to Glimmer from another adapter (see lua/config/glimmer_tools.lua).
+    vim.api.nvim_create_autocmd('User', {
+      pattern = 'CodeCompanionChatAdapter',
+      group = vim.api.nvim_create_augroup('CodeCompanionGlimmerApprovals', { clear = true }),
+      callback = function(args)
+        require('config.glimmer_tools').on_chat_adapter(args)
+      end,
+    })
+
     vim.api.nvim_create_user_command('CodeCompanionTestError', function()
       show_error('TEST: OpenAI request failed: HTTP 429\n\n' .. 'This is a local display test. No API request was made.\n' .. 'Code: insufficient_quota')
     end, { desc = 'Test the CodeCompanion error window', force = true })
@@ -198,8 +215,9 @@ return {
     {
       '<leader>mg',
       function()
-        -- Always a new chat, even if a Claude chat is open. Tools ask before
-        -- running in this chat.
+        -- Always a new chat, even if a Claude chat is open. Starts in `ask`:
+        -- read-only calls inside the project run without prompting
+        -- (lua/config/glimmer_tools.lua); everything else asks.
         require('codecompanion').chat { params = { adapter = 'glimmer' }, approval_mode = 'ask' }
       end,
       mode = 'n',
@@ -324,6 +342,14 @@ return {
         adapter = { name = 'openai_responses', model = 'gpt-5.5' },
         opts = {
           system_prompt = function(ctx)
+            -- Glimmer chats also get local tool-use guidance (ai/codecompanion/glimmer.md).
+            local adapter = ctx.adapter
+            if adapter and adapter.name == 'glimmer' then
+              local extra = require('config.glimmer_tools').instructions()
+              if extra ~= '' then
+                return ctx.default_system_prompt .. '\n\n' .. extra
+              end
+            end
             return ctx.default_system_prompt
           end,
         },
@@ -334,8 +360,18 @@ return {
             auto_submit_success = true,
             auto_submit_errors = true,
           },
+          -- Glimmer-only approval policy (lua/config/glimmer_tools.lua): read-only
+          -- calls inside the workspace skip the prompt in Glimmer chats. Other
+          -- adapters keep each tool's original setting, passed as the second
+          -- argument (CodeCompanion v19.27 defaults).
+          ['read_file'] = { opts = { require_approval_before = glimmer_hook('read_file', true) } },
+          ['grep_search'] = { opts = { require_approval_before = glimmer_hook('grep_search', true) } },
+          ['file_search'] = { opts = { require_approval_before = glimmer_hook('file_search', nil) } },
+          ['get_changed_files'] = { opts = { require_approval_before = glimmer_hook('get_changed_files', nil) } },
+          ['get_diagnostics'] = { opts = { require_approval_before = glimmer_hook('get_diagnostics', nil) } },
           ['run_command'] = {
             opts = {
+              require_approval_before = glimmer_hook('run_command', true),
               safe_commands = {
                 'pwd',
                 'ls',
