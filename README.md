@@ -100,6 +100,16 @@ when a selected package needs them; packages with no apt source (yazi, zoom,
 ulauncher, ollama) are listed by `--plan` under `install_by_hand`. Sway and
 keyd setup only run on desktops.
 
+## Glimmer approval policy tests
+
+Glimmer chats in CodeCompanion use a read-only auto-approval policy
+(`dot_config/nvim/lua/config/glimmer_tools.lua`). Rerun its regression tests
+after upgrading CodeCompanion or editing the policy:
+
+    scripts/tests/glimmer-policy/run.sh
+
+See `scripts/tests/glimmer-policy/README.md` for what a failure means.
+
 ## Upgrading without crashing sway
 
 Replacing sway, wlroots, mesa, libdrm, libinput, or NVIDIA userspace under a

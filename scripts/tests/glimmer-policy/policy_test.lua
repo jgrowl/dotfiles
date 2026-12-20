@@ -1,0 +1,216 @@
+-- Policy regression suite for dot_config/nvim/lua/config/glimmer_tools.lua.
+-- Run by run.sh with `nvim --headless --clean`; loads the module from the
+-- chezmoi source tree. Workspaces are created by run.sh:
+--   $GLIMMER_TEST_DIR/ws        secrets present but gitignored, symlink to /etc
+--   $GLIMMER_TEST_DIR/tracked   a committed, modified secrets file
+--   $GLIMMER_TEST_DIR/history   a secret committed once and later deleted
+-- Writes results to $GLIMMER_TEST_DIR/policy.txt and exits non-zero on failure.
+
+local src = assert(os.getenv 'GLIMMER_SRC_LUA', 'GLIMMER_SRC_LUA not set')
+local dir = assert(os.getenv 'GLIMMER_TEST_DIR', 'GLIMMER_TEST_DIR not set')
+package.path = src .. '/?.lua;' .. package.path
+local G = require 'config.glimmer_tools'
+
+local out, fails, total = {}, 0, 0
+
+local function check(expect, kind, input)
+  total = total + 1
+  local got, why
+  if kind == 'cmd' then
+    got, why = G.command_ok(input)
+  else
+    got = G.auto_allow(kind, input)
+  end
+  local ok = (got == expect)
+  if not ok then
+    fails = fails + 1
+  end
+  local shown = type(input) == 'table' and vim.inspect(input, { newline = ' ', indent = '' }) or input
+  table.insert(out, string.format('%s expect %s  %-17s %s%s', ok and 'ok  ' or 'FAIL', expect and 'ALLOW' or 'ASK  ',
+    kind, (shown:gsub('\n', '\\n')), (not got and why) and ('   [' .. why .. ']') or ''))
+end
+
+local function workspace(name)
+  vim.cmd('cd ' .. vim.fn.fnameescape(dir .. '/' .. name))
+  table.insert(out, '\n## workspace ' .. name .. ' (root ' .. tostring(G.workspace_root()) .. ')')
+end
+
+---------------------------------------------------------------------------
+-- Original 109 checks (clean workspace)
+---------------------------------------------------------------------------
+workspace 'ws'
+local root = G.workspace_root()
+
+-- Native tools: should be allowed
+check(true, 'read_file', { filepath = 'src/main.rs' })
+check(true, 'read_file', { filepath = 'src/main.rs', start_line = 0, end_line = 5 })
+check(true, 'read_file', { filepath = root .. '/src/main.rs' })
+check(true, 'grep_search', { query = 'fn main' })
+check(true, 'grep_search', { query = 'x', include_pattern = 'src/**/*.rs' })
+check(true, 'file_search', { query = '**/*.rs' })
+check(true, 'get_changed_files', {})
+check(true, 'get_diagnostics', { filepath = 'src/main.rs' })
+-- Native tools: should ask
+check(false, 'read_file', { filepath = '../outside.txt' })
+check(false, 'read_file', { filepath = '/etc/passwd' })
+check(false, 'read_file', { filepath = '~/.bashrc' })
+check(false, 'read_file', { filepath = '.env' })
+check(false, 'read_file', { filepath = 'config/secrets.yaml' })
+check(false, 'read_file', { filepath = 'link_out/hostname' })
+check(false, 'read_file', { filepath = '.git/config' })
+check(false, 'read_file', { filepath = 'src/../../outside.txt' })
+check(false, 'get_diagnostics', { filepath = '/etc/hosts' })
+check(false, 'grep_search', { query = 'x', include_pattern = '.env' })
+check(false, 'grep_search', { query = 'x', include_pattern = '../**' })
+check(false, 'create_file', { filepath = 'src/new.rs', content = 'x' })
+check(false, 'insert_edit_into_file', { filepath = 'src/main.rs' })
+check(false, 'delete_file', { filepath = 'src/main.rs' })
+
+-- Routine exploration commands: should be allowed
+for _, c in ipairs {
+  'ls -la',
+  'ls src',
+  'cat src/main.rs',
+  'cat src/main.rs | head -n 20',
+  'head -50 src/main.rs; tail -n 5 src/main.rs',
+  "sed -n '10,40p' src/main.rs",
+  'sed -n 1,5p src/main.rs',
+  "sed -n '/fn main/,/^}/p' src/main.rs",
+  "rg -n 'fn main' src",
+  'rg --files | wc -l',
+  "rg -l TODO -g '*.rs' | sort | uniq",
+  "rg -n '/api/v1' src",
+  'grep -rn main src 2>/dev/null | head',
+  "find . -name '*.rs' -type f | sort | head -20",
+  'find src -maxdepth 2 -type d',
+  'wc -l src/*.rs',
+  'git status',
+  'git status --short && git diff --stat',
+  'git log --oneline -n 10',
+  'git diff HEAD~1 -- src',
+  'git show HEAD:src/main.rs | head',
+  'git branch -a',
+  'git --no-pager log -p -n 1 2>&1 | head -40',
+  'git grep -n main -- src',
+  "ls src || echo 'no src'",
+} do
+  check(true, 'cmd', c)
+end
+
+-- Must still ask: writes, execution, escapes, secrets, network, git writes
+for _, c in ipairs {
+  'cat .env',
+  'cat config/secrets.yaml',
+  'cat ../outside.txt',
+  'cat /etc/passwd',
+  'cat ~/.ssh/id_ed25519',
+  'cat link_out/hostname',
+  'ls ..',
+  'cat src/*.rs > all.txt',
+  'echo hi >> src/main.rs',
+  'sort -o out.txt src/main.rs',
+  'uniq src/main.rs out.txt',
+  "sed -i 's/a/b/' src/main.rs",
+  "sed -n '1p;w out.txt' src/main.rs",
+  "sed 's/a/b/e' src/main.rs",
+  'find . -name "*.rs" -exec rm {} ;',
+  'find . -delete',
+  'find / -name shadow',
+  "find . -name '*.rs' -fprint out.txt",
+  'rg --pre cat x',
+  "rg --pre-glob '*.gz' x",
+  'rg --no-ignore-vcs password',
+  'fdfind -x rm',
+  'fdfind --exec-batch rm',
+  'git log --output-directory=x',
+  'rg -L x',
+  'rg --hidden SECRET',
+  'rg -uu password',
+  'rg --files /etc',
+  'grep -f /etc/passwd src/main.rs',
+  'grep -R x /etc',
+  'cat $(git ls-files)',
+  'cat `ls`',
+  'echo $HOME',
+  'cd .. && ls',
+  'FOO=1 ls',
+  'ls & ls',
+  'ls | xargs rm',
+  'bash -c ls',
+  'sh -c "cat /etc/passwd"',
+  'python3 -c "print(1)"',
+  './scripts/build.sh',
+  'curl https://example.com',
+  'wget http://example.com',
+  'apt install foo',
+  'cargo build',
+  'git commit -m x',
+  'git add .',
+  'git checkout main',
+  'git -C /etc status',
+  'git -c core.pager=less log',
+  'git diff --output=out.txt',
+  'git log --ext-diff',
+  'git branch newbranch',
+  'git tag v1',
+  'git stash',
+  'git push',
+  'git diff --no-index /etc/passwd src/main.rs',
+  'tail -f src/main.rs',
+  'tree -o out.txt',
+  'cat src/main.rs | tee copy.txt',
+  'ls\nrm -rf src',
+  "cat 'src/main.rs",
+} do
+  check(false, 'cmd', c)
+end
+
+---------------------------------------------------------------------------
+-- Sensitive content exposure (added after the original 109)
+---------------------------------------------------------------------------
+-- Clean workspace: secrets exist but are gitignored and/or hidden.
+check(true, 'grep_search', { query = 'password' }) -- returns path:line only, never line text
+check(true, 'cmd', 'rg -n password') -- rg skips ignored and hidden files
+check(true, 'cmd', 'grep -rl password .') -- file names only
+check(false, 'cmd', 'grep -rn password .') -- recursive grep reads .env and ignored files
+check(false, 'cmd', 'grep -rn password config')
+check(false, 'cmd', 'git show HEAD:.env') -- rev:path names a sensitive file
+check(false, 'cmd', 'git cat-file -p HEAD:config/secrets.yaml')
+check(true, 'cmd', 'rg -n -t rust main') -- option values are not mistaken for scope
+
+workspace 'tracked'
+check(false, 'get_changed_files', {}) -- the modified secrets file would appear in the diff
+check(true, 'grep_search', { query = 'password' })
+check(false, 'cmd', 'rg password')
+check(false, 'cmd', "rg -g '*.yaml' password") -- glob value must not narrow the scope check
+check(true, 'cmd', 'rg -l password')
+check(true, 'cmd', 'rg -c password')
+check(true, 'cmd', 'rg -n main src')
+check(false, 'cmd', 'git diff')
+check(true, 'cmd', 'git diff -- src')
+check(true, 'cmd', 'git diff --stat 2>/dev/null; git status --short')
+check(true, 'cmd', 'git diff --name-only')
+check(true, 'cmd', 'git show --stat HEAD')
+check(false, 'cmd', 'git diff --stat -p')
+check(false, 'cmd', 'git log -p -n 1')
+check(false, 'cmd', 'git log -U3 -n 1')
+check(true, 'cmd', 'git log --oneline -n 5')
+check(false, 'cmd', 'git show HEAD')
+check(false, 'cmd', 'git grep password')
+check(true, 'cmd', 'git grep -l password')
+check(false, 'cmd', 'git grep --untracked password')
+check(false, 'cmd', 'git stash show -p')
+
+workspace 'history'
+check(true, 'get_changed_files', {})
+check(true, 'cmd', 'rg password') -- file no longer present
+check(false, 'cmd', 'git log -p') -- history still contains the secret
+check(false, 'cmd', 'git show HEAD~1')
+check(true, 'cmd', 'git log --stat -n 3')
+check(true, 'cmd', 'git diff -- src')
+
+table.insert(out, string.format('\n%d checks, %d failures', total, fails))
+local f = assert(io.open(dir .. '/policy.txt', 'w'))
+f:write(table.concat(out, '\n') .. '\n')
+f:close()
+vim.cmd(fails == 0 and 'qa!' or 'cq!')
