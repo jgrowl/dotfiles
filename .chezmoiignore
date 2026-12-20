@@ -38,6 +38,7 @@ old
 .local/bin/sway-session
 .local/bin/toggle-*
 .local/bin/whisper-mic
+.local/bin/glimmer
 .local/share/applications/**
 bin/wofi-drun
 {{ end }}

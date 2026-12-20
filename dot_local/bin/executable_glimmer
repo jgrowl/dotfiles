@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+# glimmer: run the local Muse Glimmer model on the GPU host and reach it from
+# here through an SSH tunnel, for CodeCompanion's `glimmer` adapter.
+#
+#   glimmer start    start the server (if needed) and the tunnel
+#   glimmer stop     close the tunnel and stop the server
+#   glimmer status   server, tunnel, health, and GPU memory
+#   glimmer tunnel   (re)open only the tunnel
+#   glimmer logs     follow the server log on the GPU host
+#
+# The server runs on the GPU host in a detached tmux session named "glimmer"
+# (watch it with: ssh -t <host> tmux attach -t glimmer). It binds to the
+# host's loopback only and requires an API key read from a file, never from
+# the command line. The key is generated on first start and copied to
+# $KEY_LOCAL for CodeCompanion. No permanent service is installed.
+set -euo pipefail
+
+HOST="${GLIMMER_HOST:-durendal}"
+LOCAL_PORT="${GLIMMER_LOCAL_PORT:-18080}"
+REMOTE_PORT="${GLIMMER_REMOTE_PORT:-8080}"
+KEY_LOCAL="${GLIMMER_KEY_FILE:-$HOME/.config/codecompanion/glimmer-api-key}"
+FORWARD="127.0.0.1:${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT}"
+BASE="http://127.0.0.1:${LOCAL_PORT}"
+START_TIMEOUT="${GLIMMER_START_TIMEOUT:-600}"
+
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+
+say() { printf 'glimmer: %s\n' "$*"; }
+die() { printf 'glimmer: %s\n' "$*" >&2; exit 1; }
+
+# Runs on the GPU host. Paths are absolute because non-interactive SSH does
+# not include ~/.local/bin in PATH.
+remote_start() {
+  "${SSH[@]}" "$HOST" bash -s -- "$REMOTE_PORT" <<'REMOTE'
+set -eu
+port="$1"
+llama="$HOME/.local/bin/llama"
+dir="$HOME/models/muse-glimmer-1.5"
+key="$HOME/.config/llama/glimmer-api-key"
+log="$HOME/.cache/glimmer/server.log"
+
+if tmux has-session -t glimmer 2>/dev/null; then
+  echo "server: already running (tmux session glimmer)"
+  exit 0
+fi
+[ -x "$llama" ] || { echo "missing $llama" >&2; exit 2; }
+for f in Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf.new dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf.new; do
+  [ -f "$dir/$f" ] || { echo "missing $dir/$f" >&2; exit 2; }
+done
+if ss -ltnH "sport = :$port" | grep -q .; then
+  echo "port $port is already in use on $(hostname); not starting" >&2
+  exit 3
+fi
+apps="$(nvidia-smi --query-compute-apps=pid,process_name,used_gpu_memory --format=csv,noheader)"
+if [ -n "$apps" ]; then
+  echo "GPU is in use; not starting a competing model:" >&2
+  echo "$apps" >&2
+  exit 4
+fi
+
+if [ ! -s "$key" ]; then
+  (umask 077; mkdir -p "$(dirname "$key")"; head -c 48 /dev/urandom | base64 | tr -d '/+=\n' > "$key")
+  echo "server: generated API key file $key"
+fi
+mkdir -p "$(dirname "$log")"
+
+tmux new-session -d -s glimmer -c "$dir" \
+  "exec $llama serve \
+    -m Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf.new \
+    --model-draft dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf.new \
+    --spec-type draft-dflash --spec-draft-n-max 15 \
+    -ngld 999 -ngl 999 -fa on \
+    -c 524288 -ctk q8_0 -ctv q8_0 -np 1 \
+    --no-mmproj --jinja \
+    --temp 1.0 --top-p 0.95 --top-k 64 \
+    --alias muse-glimmer-1.5 \
+    --host 127.0.0.1 --port $port \
+    --api-key-file $key \
+    --log-file $log"
+echo "server: started in tmux session glimmer on $(hostname)"
+REMOTE
+}
+
+remote_stop() {
+  "${SSH[@]}" "$HOST" 'if tmux has-session -t glimmer 2>/dev/null; then tmux kill-session -t glimmer && echo "server: stopped"; else echo "server: not running"; fi'
+}
+
+fetch_key() {
+  [[ -s "$KEY_LOCAL" ]] && return 0
+  (umask 077; mkdir -p "$(dirname "$KEY_LOCAL")")
+  # Copied through a pipe so the key is never printed or placed in arguments.
+  if (umask 077; "${SSH[@]}" "$HOST" 'cat "$HOME/.config/llama/glimmer-api-key"' > "$KEY_LOCAL.tmp"); then
+    mv "$KEY_LOCAL.tmp" "$KEY_LOCAL"
+    say "copied API key to $KEY_LOCAL"
+  else
+    rm -f "$KEY_LOCAL.tmp"
+    die "could not copy the API key from $HOST"
+  fi
+}
+
+tunnel_pid() {
+  pgrep -u "$(id -u)" -f -- "-L ${FORWARD} ${HOST}\$" || true
+}
+
+tunnel_up() {
+  if [[ -n "$(tunnel_pid)" ]]; then
+    say "tunnel: already open (127.0.0.1:${LOCAL_PORT} -> ${HOST}:${REMOTE_PORT})"
+    return 0
+  fi
+  if ss -ltnH "sport = :${LOCAL_PORT}" | grep -q .; then
+    die "local port ${LOCAL_PORT} is used by another process; not opening the tunnel"
+  fi
+  "${SSH[@]}" -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+    -o ServerAliveCountMax=3 -L "$FORWARD" "$HOST"
+  say "tunnel: opened 127.0.0.1:${LOCAL_PORT} -> ${HOST}:${REMOTE_PORT}"
+}
+
+tunnel_down() {
+  local pid
+  pid="$(tunnel_pid)"
+  if [[ -n "$pid" ]]; then
+    kill $pid
+    say "tunnel: closed"
+  else
+    say "tunnel: not open"
+  fi
+}
+
+wait_healthy() {
+  local waited=0
+  say "waiting for the model to load (up to ${START_TIMEOUT}s)..."
+  until curl -fsS --max-time 5 "$BASE/health" 2>/dev/null | grep -q '"ok"'; do
+    if ((waited >= START_TIMEOUT)); then
+      die "server did not become healthy; check: glimmer logs"
+    fi
+    if ! "${SSH[@]}" "$HOST" 'tmux has-session -t glimmer' 2>/dev/null; then
+      die "server exited during startup; check: glimmer logs"
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  say "healthy after ~${waited}s"
+}
+
+# Authenticated GET; the key goes through a process substitution, not argv.
+api_get() {
+  curl -fsS --max-time 10 -H @<(printf 'Authorization: Bearer %s\n' "$(<"$KEY_LOCAL")") "$BASE$1"
+}
+
+status() {
+  "${SSH[@]}" "$HOST" 'printf "server: "; tmux has-session -t glimmer 2>/dev/null && echo "running (tmux session glimmer on $(hostname))" || echo "not running"; printf "gpu: "; nvidia-smi --query-gpu=memory.used,memory.total,utilization.gpu --format=csv,noheader'
+  if [[ -n "$(tunnel_pid)" ]]; then
+    say "tunnel: open (pid $(tunnel_pid)) 127.0.0.1:${LOCAL_PORT} -> ${HOST}:${REMOTE_PORT}"
+  else
+    say "tunnel: not open"
+  fi
+  printf 'health: '
+  curl -fsS --max-time 5 "$BASE/health" 2>/dev/null || printf 'unreachable'
+  echo
+  if [[ -s "$KEY_LOCAL" ]] && curl -fsS --max-time 5 "$BASE/health" >/dev/null 2>&1; then
+    printf 'models: '
+    api_get /v1/models | python3 -c 'import json,sys; print(", ".join(m["id"] for m in json.load(sys.stdin)["data"]))' 2>/dev/null || echo "?"
+    printf 'context: '
+    api_get /props | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("default_generation_settings", {}).get("n_ctx", "?"))' 2>/dev/null || echo "?"
+  fi
+}
+
+case "${1:-}" in
+  start)
+    remote_start
+    fetch_key
+    tunnel_up
+    wait_healthy
+    ;;
+  stop)
+    tunnel_down
+    remote_stop
+    ;;
+  status) status ;;
+  tunnel) fetch_key; tunnel_up ;;
+  untunnel) tunnel_down ;;
+  logs) exec ssh -t "$HOST" 'tail -n 50 -f "$HOME/.cache/glimmer/server.log"' ;;
+  *)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
