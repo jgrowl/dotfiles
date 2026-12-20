@@ -390,6 +390,8 @@ return {
       },
     },
 
-    opts = { log_level = 'DEBUG' },
+    -- DEBUG logs every request's curl arguments, including Authorization
+    -- headers, to ~/.local/state/nvim/codecompanion.log. Keep it at WARN.
+    opts = { log_level = 'WARN' },
   },
 }
