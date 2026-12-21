@@ -9,6 +9,7 @@
 # 2. Policy suite: the module in the chezmoi source tree, in throwaway git
 #    workspaces (nvim --clean).
 # 3. Config suite: the deployed Neovim config with the installed CodeCompanion.
+# 4. Navigation suite: the source codecompanion.lua under mocked Neovim/LSP.
 #
 # Makes no model requests and changes nothing outside a temp directory.
 # Exit status is non-zero if anything fails.
@@ -50,6 +51,8 @@ tripwire "read_file line ranges are zero-based (glimmer.md says so)" \
   interactions/chat/tools/builtin/read_file.lua 'zero-based first line'
 tripwire "adapter switches fire the ChatAdapter event" \
   interactions/chat/init.lua 'utils.fire("ChatAdapter", { bufnr = self.bufnr, adapter = adapters.make_safe(self.adapter) })'
+tripwire "change_adapter takes a table with an adapter key" \
+  interactions/chat/init.lua 'function Chat:change_adapter(args)'
 tripwire "approval modes can be reset per chat" \
   interactions/chat/tools/approvals.lua 'function Approvals:reset(bufnr)'
 tripwire "edits skip the diff review only when approved or diffs are disabled" \
@@ -87,6 +90,16 @@ echo "== policy suite (source: dot_config/nvim/lua/config/glimmer_tools.lua)"
   nvim --headless --clean -c "luafile $here/policy_test.lua" >/dev/null 2>&1) || status=1
 grep -E '^FAIL|checks, ' "$tmp/policy.txt" 2>/dev/null || { echo "FAIL  policy suite did not run"; status=1; }
 
+# --- 4. Navigation suite (source codecompanion.lua, mocked) -----------------
+# The test stubs `vim` itself, so run it under nvim --clean with the real
+# `vim` global cleared first; it then dofiles the source plugin file.
+echo "== navigation suite (source: dot_config/nvim/lua/plugins/codecompanion.lua + config/glimmer_navigation.lua)"
+(cd "$ws" && nvim --headless --clean \
+  -c "lua vim=nil; arg={'$repo/dot_config/nvim/lua/plugins/codecompanion.lua','$repo/dot_config/nvim/lua/config/glimmer_navigation.lua'}; dofile('$here/glimmer-nav-regression.lua')" \
+  -c 'qa!' > "$tmp/navigation.txt" 2>&1) || status=1
+grep -E 'assertions passed|Error' "$tmp/navigation.txt" 2>/dev/null \
+  || { echo "FAIL  navigation suite did not run"; status=1; }
+
 # --- 3. Config suite (deployed config) ---------------------------------------
 echo "== config suite (deployed ~/.config/nvim)"
 if command -v chezmoi >/dev/null && [[ -n "$(chezmoi status ~/.config/nvim 2>/dev/null)" ]]; then
@@ -97,7 +110,7 @@ fi
 grep -E '^FAIL|failures$' "$tmp/config.txt" 2>/dev/null || { echo "FAIL  config suite did not run"; status=1; }
 
 if ((status)); then
-  echo "RESULT: FAILED (details: rerun with --keep and read policy.txt / config.txt)"
+  echo "RESULT: FAILED (details: rerun with --keep and read policy.txt / config.txt / navigation.txt)"
 else
   echo "RESULT: all passed"
 fi

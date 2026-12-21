@@ -68,12 +68,12 @@ local ok, err = pcall(function()
   local chat = cc.last_chat()
   expect(approvals:get_mode(chat.bufnr) == 'auto', 'new ollama chat uses the global mode (auto)')
   approvals:always(chat.bufnr, { tool_name = 'read_file' })
-  chat:change_adapter 'glimmer'
+  chat:change_adapter { adapter = 'glimmer' }
   expect(chat.adapter.name == 'glimmer', 'chat switched to glimmer')
   expect(approvals:get_mode(chat.bufnr) == 'ask', 'switched-to-glimmer chat uses ask (got %s)', approvals:get_mode(chat.bufnr))
   expect(not approvals:is_approved(chat.bufnr, { tool_name = 'read_file' }), 'approvals granted under ollama are dropped')
   expect(not approvals:is_approved(chat.bufnr, { tool_name = 'create_file' }), 'create_file is not auto-approved after the switch')
-  chat:change_adapter 'ollama'
+  chat:change_adapter { adapter = 'ollama' }
   expect(approvals:get_mode(chat.bufnr) == 'auto', 'switching back restores the global mode (got %s)', approvals:get_mode(chat.bufnr))
 
   vim.cmd 'CodeCompanionChat adapter=glimmer'

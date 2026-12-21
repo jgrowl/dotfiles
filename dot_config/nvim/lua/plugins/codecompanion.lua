@@ -1,14 +1,24 @@
--- lazy.nvim plugin spec: ~/.config/nvim/lua/plugins/codecompanion.lua
+-- ~/.config/nvim/lua/plugins/codecompanion.lua
+-- CodeCompanion and Glimmer chats. Navigation tools live in lua/config/glimmer_navigation.lua.
 
 local error_win
 local error_buf
 
+local navigation = require('config.glimmer_navigation')
+
+
+-----------------------------------------------------------------------
+-- Error handling
+-----------------------------------------------------------------------
+
 local function error_text(value)
   if type(value) == 'string' then
     local ok, decoded = pcall(vim.json.decode, value)
+
     if ok and type(decoded) == 'table' then
       return error_text(decoded)
     end
+
     return value
   end
 
@@ -21,14 +31,18 @@ local function error_text(value)
       return error_text(value.stderr)
     elseif value.message ~= nil then
       local message = tostring(value.message)
+
       if value.code ~= nil and value.code ~= vim.NIL then
         message = message .. '\nCode: ' .. tostring(value.code)
       end
+
       if value.type ~= nil and value.type ~= vim.NIL then
         message = message .. '\nType: ' .. tostring(value.type)
       end
+
       return message
     end
+
     return vim.inspect(value)
   end
 
@@ -40,20 +54,30 @@ local function show_error(message)
 
   vim.schedule(function()
     vim.g.codecompanion_last_error = message
-    -- Also retain the error in :messages.
+
     vim.api.nvim_echo({ { message, 'ErrorMsg' } }, true, {})
 
     if not error_buf or not vim.api.nvim_buf_is_valid(error_buf) then
       error_buf = vim.api.nvim_create_buf(false, true)
+
       vim.bo[error_buf].bufhidden = 'wipe'
       vim.bo[error_buf].swapfile = false
     end
 
     vim.bo[error_buf].modifiable = true
-    vim.api.nvim_buf_set_lines(error_buf, 0, -1, false, vim.split(message .. '\n\nPress q or Esc to close.', '\n', { plain = true }))
+
+    vim.api.nvim_buf_set_lines(
+      error_buf,
+      0,
+      -1,
+      false,
+      vim.split(message .. '\n\nPress q or Esc to close.', '\n', {
+        plain = true,
+      })
+    )
+
     vim.bo[error_buf].modifiable = false
 
-    -- Reuse the window when both HTTP and chat callbacks report a failure.
     if error_win and vim.api.nvim_win_is_valid(error_win) then
       return
     end
@@ -80,20 +104,35 @@ local function show_error(message)
       if error_win and vim.api.nvim_win_is_valid(error_win) then
         vim.api.nvim_win_close(error_win, true)
       end
+
       error_win = nil
     end
 
-    vim.keymap.set('n', 'q', close, { buffer = error_buf, silent = true })
-    vim.keymap.set('n', '<Esc>', close, { buffer = error_buf, silent = true })
+    vim.keymap.set('n', 'q', close, {
+      buffer = error_buf,
+      silent = true,
+    })
+
+    vim.keymap.set('n', '<Esc>', close, {
+      buffer = error_buf,
+      silent = true,
+    })
   end)
 end
 
--- Per-call approval function for Glimmer chats; loaded on first tool call.
+-----------------------------------------------------------------------
+-- Existing Glimmer approval policy
+-----------------------------------------------------------------------
+
 local function glimmer_hook(tool_name, original)
   return function(tool, tools)
     return require('config.glimmer_tools').approval_hook(tool_name, original)(tool, tools)
   end
 end
+
+-----------------------------------------------------------------------
+-- lazy.nvim plugin specification
+-----------------------------------------------------------------------
 
 return {
   'olimorris/codecompanion.nvim',
@@ -103,8 +142,94 @@ return {
     'nvim-treesitter/nvim-treesitter',
   },
 
+  ---------------------------------------------------------------------
+  -- CodeCompanion setup and agent system prompt integration
+  ---------------------------------------------------------------------
+
+  config = function(_, opts)
+    local extend = opts.interactions.chat.opts.system_prompt
+
+    local cc = require 'codecompanion'
+
+    cc.setup(opts)
+
+    -- The built-in agent group can suppress the standard chat system
+    -- prompt. Preserve its original instructions and append the Glimmer
+    -- instructions when that suppression is active.
+    local agent = require('codecompanion.config').interactions.chat.tools.groups.agent
+
+    local original = agent.system_prompt
+
+    agent.system_prompt = function(group, ctx)
+      local base = original(group, ctx)
+
+      local adapter = ctx and ctx.adapter
+
+      local name = type(adapter) == 'table' and adapter.name or adapter
+
+      if name ~= 'glimmer' or not agent.opts.ignore_system_prompt then
+        return base
+      end
+
+      return extend {
+        adapter = {
+          name = 'glimmer',
+        },
+
+        default_system_prompt = base,
+      }
+    end
+
+    -------------------------------------------------------------------
+    -- Verify the actual chat system message
+    -------------------------------------------------------------------
+
+    vim.api.nvim_create_user_command('GlimmerPromptCheck', function()
+      local chat = cc.buf_get_chat(vim.api.nvim_get_current_buf())
+
+      if not chat then
+        print 'Run inside a CodeCompanion chat.'
+        return
+      end
+
+      local parts = {}
+
+      for _, m in ipairs(chat.messages or {}) do
+        if m.role == 'system' and type(m.content) == 'string' then
+          parts[#parts + 1] = m.content
+        end
+      end
+
+      local s = table.concat(parts, '\n')
+
+      local function has(text)
+        return text ~= '' and s:find(text, 1, true) ~= nil
+      end
+
+      vim.print {
+        adapter = chat.adapter.name,
+        bytes = #s,
+
+        agent = has 'You are an automated coding agent',
+
+        markdown = has(require('config.glimmer_tools').instructions() or ''),
+
+        regex = has 'is_regexp',
+
+        navigation = has 'use project_map for layout',
+
+        snapshot = has 'Project snapshot (filtered)',
+      }
+    end, {
+      force = true,
+    })
+  end,
+
   init = function()
-    -- Persistent provider/model label for each chat window.
+    -------------------------------------------------------------------
+    -- Persistent provider/model label
+    -------------------------------------------------------------------
+
     _G.CodeCompanionModelLabel = function()
       local winid = tonumber(vim.g.statusline_winid)
       local bufnr
@@ -116,7 +241,9 @@ return {
       end
 
       local metadata = (_G.codecompanion_chat_metadata or {})[bufnr]
+
       local adapter = metadata and metadata.adapter
+
       if not adapter then
         return ' CodeCompanion '
       end
@@ -125,8 +252,10 @@ return {
     end
 
     local ui_group = vim.api.nvim_create_augroup('CodeCompanionModelLabel', { clear = true })
+
     vim.api.nvim_create_autocmd({ 'FileType', 'BufWinEnter' }, {
       group = ui_group,
+
       callback = function()
         if vim.bo.filetype == 'codecompanion' then
           vim.wo.winbar = '%{%v:lua.CodeCompanionModelLabel()%}'
@@ -134,18 +263,27 @@ return {
       end,
     })
 
-    -- Chat-level fallback, including errors from providers other than OpenAI.
+    -------------------------------------------------------------------
+    -- Chat-level error handling
+    -------------------------------------------------------------------
+
     local error_group = vim.api.nvim_create_augroup('CodeCompanionErrors', { clear = true })
+
     vim.api.nvim_create_autocmd('User', {
       pattern = 'CodeCompanionChatCreated',
       group = error_group,
+
       callback = function(args)
         local bufnr = args.data and args.data.bufnr
+
         if not bufnr then
           return
         end
 
         local chat = require('codecompanion').buf_get_chat(bufnr)
+
+        navigation.bind(chat)
+
         if not chat or type(chat.add_callback) ~= 'function' then
           return
         end
@@ -158,19 +296,52 @@ return {
       end,
     })
 
-    -- Glimmer chats always use the `ask` approval mode, including chats switched
-    -- to Glimmer from another adapter (see lua/config/glimmer_tools.lua).
+    -------------------------------------------------------------------
+    -- Glimmer adapter approval mode
+    -------------------------------------------------------------------
+
     vim.api.nvim_create_autocmd('User', {
       pattern = 'CodeCompanionChatAdapter',
+
       group = vim.api.nvim_create_augroup('CodeCompanionGlimmerApprovals', { clear = true }),
+
       callback = function(args)
         require('config.glimmer_tools').on_chat_adapter(args)
       end,
     })
 
+    -------------------------------------------------------------------
+    -- Diagnostic commands
+    -------------------------------------------------------------------
+
+    vim.api.nvim_create_user_command('GlimmerOutputCheck', function()
+      local chat = require('codecompanion').buf_get_chat(vim.api.nvim_get_current_buf())
+
+      if not navigation.allowed_adapter(chat) then
+        print 'Run inside a Glimmer chat.'
+        return
+      end
+
+      vim.print(navigation.output_report(chat))
+    end, {
+      desc = 'Check Glimmer output delivery',
+      force = true,
+    })
+
+    vim.api.nvim_create_user_command('GlimmerNavCheck', function(cmd)
+      navigation.check(cmd.args)
+    end, {
+      desc = 'Check Glimmer navigation with an optional Rust path',
+      nargs = '?',
+      force = true,
+    })
+
     vim.api.nvim_create_user_command('CodeCompanionTestError', function()
       show_error('TEST: OpenAI request failed: HTTP 429\n\n' .. 'This is a local display test. No API request was made.\n' .. 'Code: insufficient_quota')
-    end, { desc = 'Test the CodeCompanion error window', force = true })
+    end, {
+      desc = 'Test the CodeCompanion error window',
+      force = true,
+    })
 
     vim.api.nvim_create_user_command('CodeCompanionLastError', function()
       if vim.g.codecompanion_last_error then
@@ -178,8 +349,15 @@ return {
       else
         vim.notify('No CodeCompanion error has been captured in this session.', vim.log.levels.INFO, { title = 'CodeCompanion' })
       end
-    end, { desc = 'Reopen the last CodeCompanion error', force = true })
+    end, {
+      desc = 'Reopen the last CodeCompanion error',
+      force = true,
+    })
   end,
+
+  ---------------------------------------------------------------------
+  -- Key mappings
+  ---------------------------------------------------------------------
 
   keys = {
     {
@@ -188,41 +366,70 @@ return {
       mode = { 'n', 'v' },
       desc = 'AI prompt actions',
     },
+
     {
       '<leader>mt',
       '<cmd>CodeCompanionChat Toggle<cr>',
       mode = 'n',
       desc = 'AI prompt chat',
     },
+
     {
       '<leader>mN',
       '<cmd>CodeCompanionChat<cr>',
       mode = 'n',
       desc = 'New AI chat with OpenAI',
     },
+
     {
       '<leader>mo',
       '<cmd>CodeCompanionChat adapter=ollama model=qwen3-coder:30b-48k<cr>',
       mode = 'n',
       desc = 'New AI chat with Qwen on Ollama',
     },
+
     {
       '<leader>mc',
       '<cmd>CodeCompanionChat adapter=claude_code<cr>',
       mode = 'n',
       desc = 'New AI chat with Claude Code',
     },
+
+    {
+      '<leader>mG',
+      '<cmd>CodeCompanionChat adapter=gemini<cr>',
+      mode = 'n',
+      desc = 'New AI chat with Gemini (HTTP API)',
+    },
+
+    {
+      '<leader>mA',
+      '<cmd>CodeCompanionChat adapter=gemini_cli<cr>',
+      mode = 'n',
+      desc = 'New AI chat with Gemini CLI (ACP)',
+    },
+
     {
       '<leader>mg',
+
       function()
-        -- Always a new chat, even if a Claude chat is open. Starts in `ask`:
-        -- read-only calls inside the project run without prompting
-        -- (lua/config/glimmer_tools.lua); everything else asks.
-        require('codecompanion').chat { params = { adapter = 'glimmer' }, approval_mode = 'ask' }
+        local previous = vim.api.nvim_get_current_buf()
+
+        require('codecompanion').chat {
+          params = {
+            adapter = 'glimmer',
+          },
+
+          approval_mode = 'ask',
+        }
+
+        navigation.prefill(previous)
       end,
+
       mode = 'n',
-      desc = 'New AI chat with Glimmer (local, run: glimmer start)',
+      desc = 'New AI chat with Glimmer (local, glimmer start)',
     },
+
     {
       '<leader>mi',
       '<cmd>CodeCompanion<cr>',
@@ -231,38 +438,65 @@ return {
     },
   },
 
+  ---------------------------------------------------------------------
+  -- CodeCompanion configuration
+  ---------------------------------------------------------------------
+
   opts = {
-    -- Claude Code uses the built-in claude_code ACP adapter.
-    -- Authentication is inherited from CLAUDE_CODE_OAUTH_TOKEN,
-    -- exported by run_with_llm_keys before starting Neovim.
     adapters = {
+      -----------------------------------------------------------------
+      -- ACP adapters
+      -----------------------------------------------------------------
+
       acp = {
         claude_code = function()
           return require('codecompanion.adapters').extend('claude_code', {
             defaults = {
-              -- Pass the configured default MCP servers, including Firefox.
               mcpServers = 'inherit_from_config',
             },
           })
         end,
+
+        gemini_cli = function()
+          return require('codecompanion.adapters').extend('gemini_cli', {
+            defaults = {
+              auth_method = 'gemini-api-key',
+              mcpServers = 'inherit_from_config',
+            },
+
+            env = {
+              GEMINI_API_KEY = 'GEMINI_API_KEY',
+            },
+          })
+        end,
       },
+
+      -----------------------------------------------------------------
+      -- HTTP adapters
+      -----------------------------------------------------------------
+
       http = {
+        ---------------------------------------------------------------
+        -- OpenAI Responses
+        ---------------------------------------------------------------
+
         openai_responses = function()
           local adapters = require 'codecompanion.adapters'
-          -- Load a built-in table directly to avoid resolving our own alias.
+
           local ok, base = pcall(require, 'codecompanion.adapters.http.openai_responses')
+
           if not ok then
-            -- CodeCompanion v20 renamed the Responses adapter to openai.
             base = require 'codecompanion.adapters.http.openai'
           end
 
           local adapter = adapters.extend(base, {})
           local lifecycle = adapter.handlers.lifecycle
+
           local original_on_exit = lifecycle.on_exit
 
           lifecycle.on_exit = function(self, args)
-            -- v19 passes the response directly; v20 wraps it in args.data.
             local response = type(args) == 'table' and (args.data or args)
+
             local status = response and tonumber(response.status)
 
             if status and status >= 400 then
@@ -277,48 +511,106 @@ return {
           return adapter
         end,
 
+        ---------------------------------------------------------------
+        -- Google Gemini
+        ---------------------------------------------------------------
+
+        gemini = function()
+          local adapters = require 'codecompanion.adapters'
+          local base = require 'codecompanion.adapters.http.gemini'
+
+          local adapter = adapters.extend(base, {
+            env = {
+              api_key = 'GEMINI_API_KEY',
+            },
+          })
+
+          local lifecycle = adapter.handlers and adapter.handlers.lifecycle
+
+          local original_on_exit = lifecycle and lifecycle.on_exit
+
+          if lifecycle then
+            lifecycle.on_exit = function(self, args)
+              local response = type(args) == 'table' and (args.data or args)
+
+              local status = response and tonumber(response.status)
+
+              if status and status >= 400 then
+                show_error(string.format('Gemini request failed: HTTP %d\n\n%s', status, error_text(response.body)))
+              end
+
+              if original_on_exit then
+                return original_on_exit(self, args)
+              end
+            end
+          end
+
+          return adapter
+        end,
+
+        ---------------------------------------------------------------
+        -- Ollama on Durendal
+        ---------------------------------------------------------------
+
         ollama = function()
           return require('codecompanion.adapters').extend('ollama', {
             env = {
-              -- Replace with an IP address if durendal does not resolve.
               url = 'http://durendal:11434',
             },
+
             schema = {
-              model = { default = 'qwen3-coder:30b-48k' },
-              -- Context length comes from the model's Modelfile.
+              model = {
+                default = 'qwen3-coder:30b-48k',
+              },
             },
           })
         end,
 
-        -- Local Muse Glimmer on durendal via `glimmer start` (llama serve on the
-        -- GPU host's loopback, SSH-tunnelled to 127.0.0.1:18080 here). The key
-        -- file is created by `glimmer start` and lives outside the dotfiles.
-        -- No cloud fallback: the URL and key never point at a provider.
+        ---------------------------------------------------------------
+        -- Muse Glimmer on Durendal
+        ---------------------------------------------------------------
+
         glimmer = function()
           return require('codecompanion.adapters').extend('openai_compatible', {
             name = 'glimmer',
             formatted_name = 'Glimmer',
+
             env = {
               url = 'http://127.0.0.1:18080',
               chat_url = '/v1/chat/completions',
               models_endpoint = '/v1/models',
               api_key = 'file:~/.config/codecompanion/glimmer-api-key',
             },
-            opts = { stream = true, tools = true, vision = false },
+
+            opts = {
+              stream = true,
+              tools = true,
+              vision = false,
+            },
+
             schema = {
-              model = { default = 'muse-glimmer-1.5' },
+              model = {
+                default = 'muse-glimmer-1.5',
+              },
             },
           })
         end,
       },
     },
 
+    -------------------------------------------------------------------
+    -- Display
+    -------------------------------------------------------------------
+
     display = {
       chat = {
-        -- ga keeps the adapter picker; the winbar shows provider/model.
         show_settings = false,
       },
     },
+
+    -------------------------------------------------------------------
+    -- MCP servers
+    -------------------------------------------------------------------
 
     mcp = {
       servers = {
@@ -333,45 +625,94 @@ return {
           },
         },
       },
-      opts = { default_servers = { 'firefox-devtools' } },
+
+      opts = {
+        default_servers = {
+          'firefox-devtools',
+        },
+      },
     },
+
+    -------------------------------------------------------------------
+    -- Interactions
+    -------------------------------------------------------------------
 
     interactions = {
       chat = {
-        keymaps = { close = false },
-        adapter = { name = 'openai_responses', model = 'gpt-5.5' },
+        keymaps = {
+          close = false,
+        },
+
+        adapter = {
+          name = 'openai_responses',
+          model = 'gpt-5.5',
+        },
+
         opts = {
           system_prompt = function(ctx)
-            -- Glimmer chats also get local tool-use guidance (ai/codecompanion/glimmer.md).
             local adapter = ctx.adapter
+
             if adapter and adapter.name == 'glimmer' then
               local extra = require('config.glimmer_tools').instructions()
-              if extra ~= '' then
-                return ctx.default_system_prompt .. '\n\n' .. extra
-              end
+
+              local ok, brief = pcall(navigation.brief)
+
+              return ctx.default_system_prompt .. '\n\n' .. (extra or '') .. (ok and '\n\n' .. brief or '')
             end
+
             return ctx.default_system_prompt
           end,
         },
-        tools = {
+
+        -----------------------------------------------------------------
+        -- Tool registration and approval policy
+        -----------------------------------------------------------------
+
+        tools = navigation.register {
           opts = {
-            default_tools = { 'agent' },
+            default_tools = {
+              'agent',
+            },
+
             approval_mode = 'auto',
             auto_submit_success = true,
             auto_submit_errors = true,
           },
-          -- Glimmer-only approval policy (lua/config/glimmer_tools.lua): read-only
-          -- calls inside the workspace skip the prompt in Glimmer chats. Other
-          -- adapters keep each tool's original setting, passed as the second
-          -- argument (CodeCompanion v19.27 defaults).
-          ['read_file'] = { opts = { require_approval_before = glimmer_hook('read_file', true) } },
-          ['grep_search'] = { opts = { require_approval_before = glimmer_hook('grep_search', true) } },
-          ['file_search'] = { opts = { require_approval_before = glimmer_hook('file_search', nil) } },
-          ['get_changed_files'] = { opts = { require_approval_before = glimmer_hook('get_changed_files', nil) } },
-          ['get_diagnostics'] = { opts = { require_approval_before = glimmer_hook('get_diagnostics', nil) } },
+
+          ['read_file'] = {
+            opts = {
+              require_approval_before = glimmer_hook('read_file', true),
+            },
+          },
+
+          ['grep_search'] = {
+            opts = {
+              require_approval_before = glimmer_hook('grep_search', true),
+            },
+          },
+
+          ['file_search'] = {
+            opts = {
+              require_approval_before = glimmer_hook('file_search', nil),
+            },
+          },
+
+          ['get_changed_files'] = {
+            opts = {
+              require_approval_before = glimmer_hook('get_changed_files', nil),
+            },
+          },
+
+          ['get_diagnostics'] = {
+            opts = {
+              require_approval_before = glimmer_hook('get_diagnostics', nil),
+            },
+          },
+
           ['run_command'] = {
             opts = {
               require_approval_before = glimmer_hook('run_command', true),
+
               safe_commands = {
                 'pwd',
                 'ls',
@@ -385,36 +726,70 @@ return {
               },
             },
           },
-          ['delete_file'] = { opts = { protect = true } },
+
+          ['delete_file'] = {
+            opts = {
+              protect = true,
+            },
+          },
         },
       },
+
       inline = {
-        adapter = { name = 'openai_responses', model = 'gpt-5.5' },
+        adapter = {
+          name = 'openai_responses',
+          model = 'gpt-5.5',
+        },
       },
+
       cmd = {
-        adapter = { name = 'openai_responses', model = 'gpt-5.5' },
+        adapter = {
+          name = 'openai_responses',
+          model = 'gpt-5.5',
+        },
       },
     },
+
+    -------------------------------------------------------------------
+    -- Rules and project instructions
+    -------------------------------------------------------------------
 
     rules = {
       global = {
         description = 'General coding preferences',
-        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/global.md' },
+
+        files = {
+          vim.fn.expand '~/.config/nvim/ai/codecompanion/global.md',
+        },
       },
+
       coding = {
         description = 'General software-development workflow and standards',
-        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/coding.md' },
+
+        files = {
+          vim.fn.expand '~/.config/nvim/ai/codecompanion/coding.md',
+        },
       },
+
       rust = {
         description = 'Rust conventions',
-        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/rust.md' },
+
+        files = {
+          vim.fn.expand '~/.config/nvim/ai/codecompanion/rust.md',
+        },
       },
+
       leptos = {
         description = 'Leptos, wasm, and UI conventions',
-        files = { vim.fn.expand '~/.config/nvim/ai/codecompanion/leptos.md' },
+
+        files = {
+          vim.fn.expand '~/.config/nvim/ai/codecompanion/leptos.md',
+        },
       },
+
       project = {
         description = 'Repository-local project instructions',
+
         files = {
           'AGENTS.md',
           'CLAUDE.md',
@@ -423,42 +798,63 @@ return {
           '.github/copilot-instructions.md',
         },
       },
+
       urania = {
         description = 'Urania astrology app rules',
-        files = { '.codecompanion/urania.md' },
+
+        files = {
+          '.codecompanion/urania.md',
+        },
       },
+
       kleio = {
         description = 'Kleio genealogy/data rules',
-        files = { '.codecompanion/kleio.md' },
+
+        files = {
+          '.codecompanion/kleio.md',
+        },
       },
+
       opts = {
         chat = {
           enabled = true,
+
           autoload = function()
             local cwd = vim.fn.getcwd()
-            local groups = { 'global', 'coding', 'rust', 'leptos', 'project' }
-            local is_rust = vim.fn.filereadable(cwd .. '/Cargo.toml') == 1
+
+            local groups = {
+              'global',
+              'coding',
+              'rust',
+              'leptos',
+              'project',
+            }
+
             local is_urania = cwd:find('urania', 1, true) ~= nil
+
             local is_kleio = cwd:find('kleio', 1, true) ~= nil
 
-            if is_rust or is_urania or is_kleio then
-              table.insert(groups, 'rust')
-              table.insert(groups, 'leptos')
-            end
             if is_urania then
               table.insert(groups, 'urania')
             end
+
             if is_kleio then
               table.insert(groups, 'kleio')
             end
+
             return groups
           end,
         },
       },
     },
 
-    -- DEBUG logs every request's curl arguments, including Authorization
-    -- headers, to ~/.local/state/nvim/codecompanion.log. Keep it at WARN.
-    opts = { log_level = 'WARN' },
+    -------------------------------------------------------------------
+    -- Logging
+    -------------------------------------------------------------------
+
+    -- Keep at WARN. DEBUG can expose request credentials.
+    opts = {
+      log_level = 'WARN',
+    },
   },
 }

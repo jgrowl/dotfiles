@@ -1,0 +1,163 @@
+-- Offline tests. Run under `nvim --clean` with the real `vim` global cleared
+-- first (the header in run.sh does this), so these stubs replace it; the test
+-- dofiles the source plugin file and the extracted config.glimmer_navigation.
+assert(vim == nil, 'Run under nvim --clean with vim cleared first (see run.sh).')
+local nav_path=(arg and arg[2]) or 'dot_config/nvim/lua/config/glimmer_navigation.lua'
+local root='/work/m'
+local wd=root
+local files={['/work/m']='directory',['/work/m/src']='directory',['/work/m/src/a.rs']='file',['/work/m/src/b.rs']='file',
+  ['/work/m/src/blocked.rs']='file',['/work/m/src/secret.rs']='file',['/work/m/link']='link',['/work/m/Cargo.toml']='file'}
+local f='src/a.rs'
+local chat={adapter={name='glimmer'},bufnr=13}
+local cli={id=1, root_dir=root,name='rust_analyzer',offset_encoding='utf-16',config={filetypes={'rust'}}}
+local row={'fn word(x: i8) { words(word); }','fn words() {}','// æ word'}
+local line=''
+local events,commands={},{}
+local real=function(p) if files[p] or p=='/home/jon' then return p end end
+local stat=function(p) if files[p] then return {type=files[p],size=12} end end
+local method, reply, args, report
+local uri='file:///work/m/src/a.rs'
+local range={start={line=0,character=3}}
+local function node(kind,first,last,name,children)
+  return {type=function() return kind end,field=function()return {name} end, named=function()return true end,
+  range=function() return first,0,last,10 end,iter_children=function()
+   local i=0;return function()i=i+1;return (children or {})[i]end end}
+end
+local word=node('function_item',0,0,'word')
+local tree=node('source_file',0,1,nil,{word,node('function_item',1,1,'words')})
+vim={
+ fn={expand=function(s) return s=='~' and '/home/jon' or s end,getcwd=function()return wd end,readfile=function()return row end},
+ uv={fs_realpath=real,fs_stat=stat,fs_lstat=stat,cwd=function()return root end},
+ bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''}},g={},log={levels={}},
+ tbl_keys=function(t)local a={};for k in pairs(t)do table.insert(a,k)end;return a end,
+ api={nvim_create_autocmd=function(n,o)events[o.pattern or 'ui']=o.callback end,
+ nvim_create_user_command=function(n,fn)commands[n]=fn end, nvim_create_augroup=function() return 1 end,
+ nvim_get_current_buf=function()return chat.open and 13 or 5 end, nvim_buf_line_count=function(b)return b==5 and 3 or 1 end,
+ nvim_buf_set_lines=function(_,_,_,_,l)line=l[1]end,nvim_buf_get_lines=function(b) return b==5 and row or {line} end,
+ nvim_win_set_cursor=function()end,nvim_list_bufs=function()return{5}end,nvim_buf_is_loaded=function()return true end,
+ nvim_buf_get_name=function()return root..'/'..f end,nvim_buf_get_offset=function()return 63 end},
+ print=function(o)report=o end,
+ schedule=function(cb)cb()end,
+ fs={basename=function()return'm'end,dir=function(path)local t={};for k,v in pairs(files)do local n=k:match('^'..path..'/([^/]+)$');if n then t[n]=v end end;return pairs(t)end},
+ json={encode=function()return 'json' end,decode=function()return {workspace_members={'id1','id2'},packages={{id='id1',name='app',manifest_path=root..'/Cargo.toml'},{id='id2',name='outside',manifest_path='/private/other/Cargo.toml'}}}end},
+ uri_from_fname=function(s)return 'file://'..s end,uri_to_fname=function(s)return s:sub(8)end,
+ -- Count UTF-8 code points (utf8.len on Lua 5.4; byte walk on LuaJIT).
+ str_utfindex=function(s,e,i) local sub=s:sub(1,i)
+  if utf8 then return utf8.len(sub) end
+  local n=0 for byte in sub:gmatch('.') do if byte:byte() % 192 < 128 then n=n+1 end end return n end,
+ lsp={get_clients=function()return{cli}end,buf_is_attached=function()return true end,util={convert_input_to_markdown_lines=function(s)return{s.value}end}},
+ treesitter={get_string_parser=function()return {parse=function()return{{root=function()return tree end}}end}end,
+ get_node_text=function(n) return n==word and row[1] or n end},
+ system=function(cmd,opts)assert(cmd[1]=='cargo' and cmd[6]=='--frozen' and cmd[8]==root..'/Cargo.toml' and opts.cwd==root);return{wait=function()return{code=0,stdout='{}'}end}end,
+}
+function cli:supports_method()return true end
+function cli:request_sync(m,p)
+ method,args=m,p
+ if m=='textDocument/prepareCallHierarchy' then return{result={{uri=uri,name='word'}}} end
+ if reply=='timeout' then return nil end
+ return {result=reply}
+end
+local delivered
+-- Mirrors Chat:add_tool_output(tool, opts) in the installed plugin; the
+-- orchestrator discards output.success's return, so delivery is captured here.
+function chat:add_tool_output(tool, opts) delivered = opts; return opts end
+local deny=false
+package.loaded['config.glimmer_tools']={approval_hook=function(n,orig)
+ return function(tool,tools)assert(n=='read_file' and orig==true and tools.chat==chat)
+ local p=tool.args.filepath
+ if deny then error('policy mismatch') end
+ return p:match('blocked')~=nil end end,instructions=function()return 'custom' end}
+package.loaded.codecompanion={buf_get_chat=function()return chat end,chat=function(opts)assert(opts.params.adapter=='glimmer' and opts.approval_mode=='ask');chat.open=true;events.CodeCompanionChatCreated({data={bufnr=13}})end}
+local count=0
+local function test(b,msg)assert(b,'test '..(count+1)..' '..tostring(msg));count=count+1 end
+local nav_module=dofile(nav_path)
+test(nav_module and type(nav_module.register)=='function' and type(nav_module.brief)=='function'
+  and type(nav_module.bind)=='function' and type(nav_module.prefill)=='function'
+  and type(nav_module.check)=='function' and type(nav_module.allowed_adapter)=='function'
+  and type(nav_module.output_report)=='function', 'extracted module exports the public interface')
+test(nav_module.allowed_adapter(chat)==true and nav_module.allowed_adapter({adapter={name='openai'}})==false
+  and not nav_module.allowed_adapter(nil), 'allowed_adapter gates on the glimmer adapter')
+package.loaded['config.glimmer_navigation']=nav_module
+local spec=dofile((arg and arg[1]) or 'codecompanion.lua')
+spec.init()
+for _,key in ipairs(spec.keys) do if key[1]=='<leader>mg' then key[2]()end end
+test(line=='@{navigate} ')
+local opts=spec.opts.interactions.chat
+package.loaded['codecompanion.config']=spec.opts
+local t=opts.tools
+test(#t.groups.navigate.tools==4 and t.groups.agent==nil)
+test(#t.opts.default_tools==1 and t.opts.default_tools[1]=='agent')
+test(t.opts.approval_mode=='auto' and t.delete_file.opts.protect)
+test(t.cargo_workspace.opts.require_approval_before==true)
+test(t.code_nav.opts.require_approval_before({args={action='hover'}}))
+test(not t.code_nav.opts.require_approval_before({args={action='implementation'}}))
+test(opts.opts.system_prompt({adapter={name='openai'}, default_system_prompt='base'})=='base')
+test(opts.opts.system_prompt({adapter=chat.adapter,default_system_prompt='base'}):find('custom'))
+local function run(n,a)
+ local tool=t[n].callback()
+ tool.args=a
+ local meta={tools={chat=chat}}
+ tool.handlers.setup(tool,meta)
+ local r=tool.cmds[1](tool,a)
+ if r.status~='success' then error(n..' failed '..r.data) end
+ delivered=nil
+ tool.output.success(tool,{r.data},meta)
+ assert(delivered and type(delivered.content)=='string', n..' delivered no content')
+ return delivered.content
+end
+local function has(s,t) test(s:find(t,1,true),s..' lacks '..t)end
+local function nav(a) a.path=a.path or f;return run('code_nav',a)end
+has(run('project_map',{path='.'}),'src/')
+local listing=run('project_map',{path='src'})
+has(listing,'a.rs')
+test(not listing:find('secret') and not listing:find('blocked'))
+for _,p in ipairs({'../a.rs','/etc/passwd','src/../a.rs','link/a.rs','.env','src/secret.rs','src/blocked.rs','./src/a.rs','src//a.rs'})do
+ has(nav{action='workspace',symbol='word',path=p},'refused')
+end
+deny=true;has(nav{action='workspace'},'refused');deny=false
+wd='/home/jon';has(run('project_map',{path='.'}),'new Glimmer');wd=root
+chat.adapter.name='openai';has(run('project_map',{path='.'}),'restricted');chat.adapter.name='glimmer'
+local s=run('rust_structure',{path=f,symbol='word',body=true})
+has(s,'fn word(');test(not s:find('fn words'))
+has(run('rust_structure',{path=f}),'2-2 function_item words')
+has(run('cargo_workspace',{path='Cargo.toml'}),'members=2, visible=1')
+has(run('cargo_workspace',{path='../Cargo.toml'}),'Expected')
+has(nav{action='references',symbol='word',line=1},'Ambiguous')
+has(nav{action='definition',symbol='word',line=2},'No exact')
+reply={{uri=uri,range=range},{uri='file:///outside.rs',range=range},{uri='file:///work/m/src/secret.rs',range=range}}
+s=nav{action='references',line=1,symbol='word',occurrence=2}
+has(s,'src/a.rs:1');test(not s:find('secret') and not s:find('outside'));test(args.context.includeDeclaration)
+reply={targetUri=uri,targetSelectionRange=range}
+for _,op in ipairs({'implementation','definition','type_definition'})do
+ has(nav{action=op,line=3,symbol='word'},'src/a.rs:1');test(args.position.character==5)
+end
+reply={{name='word',location={uri=uri,range=range}},{name='words',location={uri=uri,range=range}}}
+s=nav{action='workspace',symbol='word'}
+has(s,'src/a.rs:1 word');test(not s:find('words'))
+reply={{name='word',selectionRange=range}}
+has(nav{action='document_symbols'},'src/a.rs:1 word')
+reply={{from={uri=uri,range=range,name='caller'},to={uri=uri,range=range,name='callee'}}}
+has(nav{action='incoming',line=3,symbol='word'},'caller');test(method=='callHierarchy/incomingCalls')
+has(nav{action='outgoing',line=3,symbol='word'},'callee');test(method=='callHierarchy/outgoingCalls')
+reply={contents={value='doc'}};has(nav{action='hover',line=3,symbol='word'},'doc')
+reply='timeout';has(nav{action='document_symbols'},'timed out')
+reply={{name='word',selectionRange=range}}
+commands.GlimmerNavCheck({args=f});test(report.checks.policy_read=='PASS' and report.client=='rust_analyzer')
+local keys={}
+for _,binding in ipairs(spec.keys)do keys[binding[1]]=binding[2] end
+test(keys['<leader>mc']=='<cmd>CodeCompanionChat adapter=claude_code<cr>')
+test(keys['<leader>mo']=='<cmd>CodeCompanionChat adapter=ollama model=qwen3-coder:30b-48k<cr>')
+test(keys['<leader>mN']=='<cmd>CodeCompanionChat<cr>')
+test(spec.opts.opts.log_level=='WARN')
+test(type(t.read_file.opts.require_approval_before)=='function')
+test(type(t.run_command.opts.require_approval_before)=='function')
+for k,v in pairs(report.checks)do test(v=='PASS',k) end
+-- GlimmerOutputCheck must reach the module's output_report (regression: the
+-- extraction moved allowed_adapter/output_report but the command still
+-- referenced them as plugin-file locals).
+commands.GlimmerOutputCheck();test(report.api=='table' and report.tool_messages==0)
+chat.adapter.name='openai';local before=report;commands.GlimmerOutputCheck()
+test(report==before, 'GlimmerOutputCheck refuses non-Glimmer chats')
+chat.adapter.name='glimmer'
+test(nav_module.brief():find('use project_map',1,true)~=nil, 'brief still generates navigation guidance')
+print(count..' assertions passed with mocked Neovim, LSP, Cargo, Tree-sitter, policy and v19 tool callbacks.')

@@ -14,7 +14,7 @@ deployed.
 No model requests are made and nothing outside a temporary directory changes.
 The exit status is non-zero on any failure. With `--keep`, `policy.txt` and
 `config.txt` in the printed directory list every check and the reason for
-each "ask".
+each "ask"; `navigation.txt` holds the navigation suite output.
 
 ## What it checks
 
@@ -28,7 +28,16 @@ each "ask".
    `nvim --clean`): the original 109 allow/ask checks plus content-exposure
    cases, in three throwaway git workspaces (secrets gitignored; a tracked,
    modified secrets file; a secret only in history).
-3. **Config suite** (`config_test.lua`, the *deployed* `~/.config/nvim`):
+3. **Navigation suite** (`glimmer-nav-regression.lua`, the *source*
+   `dot_config/nvim/lua/plugins/codecompanion.lua` and
+   `dot_config/nvim/lua/config/glimmer_navigation.lua` under mocked Neovim,
+   LSP, Cargo, Tree-sitter, and the approval policy): path/symlink/sensitive-file
+   refusal, `rust_structure`, `cargo_workspace` visibility filtering,
+   `code_nav` location filtering and call-hierarchy handling, approval hooks,
+   `GlimmerNavCheck` and `GlimmerOutputCheck`, and the extracted module's
+   public interface. Runs under `nvim --clean` with the real `vim` global
+   cleared first (it stubs `vim` itself), so no `lua5.4` is needed.
+4. **Config suite** (`config_test.lua`, the *deployed* `~/.config/nvim`):
    Glimmer decisions versus unchanged OpenAI/Ollama settings, global settings
    (approval mode, safe commands, `log_level`, diff review), the Glimmer-only
    system prompt, and approval modes when chats are created or switched.
