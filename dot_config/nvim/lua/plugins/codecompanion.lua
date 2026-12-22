@@ -284,6 +284,18 @@ return {
 
         navigation.bind(chat)
 
+        -- Drop retained request statistics when the chat is
+        -- permanently destroyed, so they cannot outlive the buffer.
+        if chat then
+          chat:add_callback('on_closed', function(c)
+            local ok, stats = pcall(require, 'config.glimmer_stats')
+
+            if ok and type(stats) == 'table' and type(stats.clear) == 'function' then
+              pcall(stats.clear, c.bufnr)
+            end
+          end)
+        end
+
         if not chat or type(chat.add_callback) ~= 'function' then
           return
         end
@@ -333,6 +345,50 @@ return {
     end, {
       desc = 'Check Glimmer navigation with an optional Rust path',
       nargs = '?',
+      force = true,
+    })
+
+    vim.api.nvim_create_user_command('GlimmerStats', function()
+      local chat = require('codecompanion').buf_get_chat(vim.api.nvim_get_current_buf())
+
+      if not navigation.allowed_adapter(chat) then
+        print 'Run inside a Glimmer chat.'
+        return
+      end
+
+      local ok, report = pcall(require('config.glimmer_instrumentation').format_report, chat.bufnr)
+
+      if not ok then
+        print 'Request statistics are unavailable.'
+        return
+      end
+
+      print(report)
+    end, {
+      desc = 'Show request statistics for the current Glimmer chat',
+      force = true,
+    })
+
+    vim.api.nvim_create_user_command('GlimmerStatsClear', function()
+      local chat = require('codecompanion').buf_get_chat(vim.api.nvim_get_current_buf())
+
+      if not navigation.allowed_adapter(chat) then
+        print 'Run inside a Glimmer chat.'
+        return
+      end
+
+      local ok, stats = pcall(require, 'config.glimmer_stats')
+
+      if not ok or type(stats) ~= 'table' or type(stats.clear) ~= 'function' then
+        print 'Request statistics are unavailable.'
+        return
+      end
+
+      local removed = stats.clear(chat.bufnr)
+
+      print(string.format('Cleared %d request statistic(s) for this chat.', removed))
+    end, {
+      desc = 'Clear request statistics for the current Glimmer chat',
       force = true,
     })
 
@@ -571,7 +627,7 @@ return {
         ---------------------------------------------------------------
 
         glimmer = function()
-          return require('codecompanion.adapters').extend('openai_compatible', {
+          local adapter = require('codecompanion.adapters').extend('openai_compatible', {
             name = 'glimmer',
             formatted_name = 'Glimmer',
 
@@ -594,6 +650,14 @@ return {
               },
             },
           })
+
+          -- Request statistics: install the proven opts.request hook
+          -- (idempotent). The handler wraps the actions of the default
+          -- Client:request exactly once and restores the hook even on
+          -- error; only Glimmer adapters carry it.
+          require('config.glimmer_instrumentation').install_request_handler(adapter)
+
+          return adapter
         end,
       },
     },

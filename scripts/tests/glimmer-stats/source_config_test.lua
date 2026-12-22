@@ -1,0 +1,270 @@
+-- Source-tree configuration verification for Glimmer statistics.
+--
+-- Loads the ACTUAL source-tree lua/plugins/codecompanion.lua spec
+-- (from the chezmoi source tree, not the deployed copy) and runs its
+-- production `init` and `config` functions against the installed
+-- CodeCompanion. Transport is mocked at Curl.post only; synthetic
+-- credentials only; no provider contact.
+--
+-- Verifies:
+--   * :GlimmerStats / :GlimmerStatsClear are registered by the spec's
+--     `init` and are executable (not recreated by this harness).
+--   * The production `glimmer` adapter factory (from the spec's
+--     `opts`) installs inst.request_handler on the resolved adapter.
+--   * A synthetic request through the real Chat path produces
+--     statistics visible through :GlimmerStats.
+--   * :GlimmerStatsClear removes exactly that chat's statistics.
+--   * Non-Glimmer (ollama) adapters remain unaffected.
+--
+-- Exits nonzero on any failure. Run by scripts/tests/glimmer-stats/run.sh.
+-- Requires: the source-tree lua/plugins/codecompanion.lua and its
+-- pre-existing dependencies (glimmer_navigation, glimmer_tools,
+-- codecompanion_parser) present in the source tree.
+
+local HOME = os.getenv('HOME') or '/home/jon'
+local REPO = HOME .. '/.local/share/chezmoi'
+local LAZY = HOME .. '/.local/share/nvim/lazy'
+local LUA_ROOT = REPO .. '/dot_config/nvim/lua'
+
+vim.opt.runtimepath:prepend(REPO .. '/dot_config/nvim')
+vim.opt.runtimepath:prepend(LAZY .. '/codecompanion.nvim')
+vim.opt.runtimepath:prepend(LAZY .. '/plenary.nvim')
+vim.opt.runtimepath:prepend(LAZY .. '/nvim-treesitter')
+package.path = LUA_ROOT .. '/?.lua;' .. LUA_ROOT .. '/?/init.lua;' .. package.path
+
+local scratch_buf = vim.api.nvim_create_buf(false, true)
+if not pcall(vim.treesitter.get_parser, scratch_buf, 'markdown') then
+  vim.treesitter.get_parser = function()
+    return {}
+  end
+end
+
+local stats = require('config.glimmer_stats')
+local inst = require('config.glimmer_instrumentation')
+
+-- ---------------------------------------------------------------------
+-- Transport mock (lowest practical layer), installed before any
+-- codecompanion.http load so Client.static.methods captures it.
+-- ---------------------------------------------------------------------
+
+local Curl = require('codecompanion.utils.curl')
+
+local transport = { calls = {}, scripts = {} }
+
+local function sse(obj)
+  return 'data: ' .. vim.json.encode(obj)
+end
+
+local function content_chunk(text)
+  return sse({ choices = { { index = 0, delta = { role = 'assistant', content = text }, finish_reason = nil } } })
+end
+
+local function finish_chunk(reason)
+  return sse({ choices = { { index = 0, delta = {}, finish_reason = reason } } })
+end
+
+local function usage_chunk(prompt, cached, generated)
+  return sse({
+    choices = {},
+    usage = {
+      prompt_tokens = prompt,
+      completion_tokens = generated,
+      total_tokens = prompt + generated,
+      prompt_tokens_details = { cached_tokens = cached },
+    },
+  })
+end
+
+local function last_user_prompt(request_opts)
+  local ok, lines = pcall(vim.fn.readfile, request_opts.body_file)
+  if not ok then
+    return nil
+  end
+  local ok2, decoded = pcall(vim.json.decode, table.concat(lines, '\n'))
+  if not ok2 or type(decoded) ~= 'table' or type(decoded.messages) ~= 'table' then
+    return nil
+  end
+  for i = #decoded.messages, 1, -1 do
+    local m = decoded.messages[i]
+    if m.role == 'user' and type(m.content) == 'string' then
+      return m.content
+    end
+  end
+end
+
+local function fake_post(request_opts)
+  local prompt = last_user_prompt(request_opts)
+  local script = transport.scripts[prompt]
+  transport.calls[#transport.calls + 1] = { prompt = prompt, url = request_opts.url }
+  local state = { cancelled = false }
+  local job = {
+    args = { 'fake-transport' },
+    shutdown = function()
+      state.cancelled = true
+      return true
+    end,
+  }
+  if not script then
+    return job
+  end
+  local function run(i)
+    if state.cancelled then
+      return
+    end
+    local step = script[i]
+    if not step then
+      return
+    end
+    local function do_step()
+      if state.cancelled then
+        return
+      end
+      if step.line and type(request_opts.stream) == 'function' then
+        request_opts.stream(step.line)
+      end
+      if step.finish and type(request_opts.callback) == 'function' then
+        request_opts.callback({ status = 200, headers = {}, body = '', exit = 0 })
+      end
+      if i < #script then
+        run(i + 1)
+      end
+    end
+    vim.schedule(do_step)
+  end
+  vim.schedule(function()
+    run(1)
+  end)
+  return job
+end
+
+Curl.post = fake_post
+
+-- Synthetic scripts. The Glimmer factory in the source spec reads
+-- `api_key` from `file:~/.config/codecompanion/glimmer-api-key`; the
+-- harness overrides nothing in the factory, but the transport mock
+-- never opens a socket, so no credential file is needed.
+transport.scripts['SOURCE-GLIMMER-1'] = {
+  { line = content_chunk('Hello ') },
+  { line = content_chunk('world') },
+  { line = finish_chunk('stop') },
+  { line = usage_chunk(1204, 980, 312) },
+  { finish = true },
+}
+transport.scripts['SOURCE-PLAIN-1'] = {
+  { line = content_chunk('Plain ok') },
+  { line = finish_chunk('stop') },
+  { line = usage_chunk(10, 0, 2) },
+  { finish = true },
+}
+
+-- ---------------------------------------------------------------------
+-- Load and run the real source-tree spec.
+-- ---------------------------------------------------------------------
+
+local spec = dofile(REPO .. '/dot_config/nvim/lua/plugins/codecompanion.lua')
+assert(type(spec) == 'table' and type(spec.init) == 'function' and type(spec.config) == 'function',
+  'source spec shape')
+
+-- The spec's `config` calls cc.setup(opts) and then the pre-existing
+-- parser-compat wiring. Run it verbatim; failure here is a real
+-- source-tree defect, not a harness concern.
+local config_ok, config_err = pcall(spec.config, nil, spec.opts)
+assert(config_ok, 'source spec config() raised: ' .. tostring(config_err))
+
+-- The spec's `init` registers autocmds and the diagnostic commands,
+-- including :GlimmerStats and :GlimmerStatsClear.
+local init_ok, init_err = pcall(spec.init)
+assert(init_ok, 'source spec init() raised: ' .. tostring(init_err))
+
+local checks, fails = 0, 0
+local function test(cond, msg)
+  checks = checks + 1
+  if cond then
+    print('ok   ' .. msg)
+  else
+    fails = fails + 1
+    print('FAIL ' .. msg)
+  end
+end
+
+local function wait_until(cond, timeout_ms)
+  return vim.wait(timeout_ms or 8000, cond, 10)
+end
+
+local function wait_completed(chat)
+  return wait_until(function()
+    return chat.current_request == nil and chat.status == ''
+  end, 8000)
+end
+
+-- ---------------------------------------------------------------------
+-- Factory: production glimmer factory installs the handler.
+-- ---------------------------------------------------------------------
+
+local cc = require('codecompanion')
+local config = require('codecompanion.config')
+
+local resolved = require('codecompanion.adapters').resolve('glimmer')
+test(resolved.name == 'glimmer', 'source factory resolves a glimmer adapter')
+test(resolved.opts.request == inst.request_handler, 'source factory installs inst.request_handler')
+test(inst.install_request_handler(resolved) == inst.request_handler, 'reinstall on resolved adapter is idempotent')
+test(config.adapters.http.glimmer ~= nil, 'source factory registered in config.adapters.http')
+
+-- ---------------------------------------------------------------------
+-- Commands: registered by the spec's init (not recreated here).
+-- ---------------------------------------------------------------------
+
+test(vim.fn.exists(':GlimmerStats') == 2, 'source init registers :GlimmerStats')
+test(vim.fn.exists(':GlimmerStatsClear') == 2, 'source init registers :GlimmerStatsClear')
+
+-- ---------------------------------------------------------------------
+-- End-to-end through the real Chat path.
+-- ---------------------------------------------------------------------
+
+local chat = cc.chat({ params = { adapter = 'glimmer' }, user_prompt = 'SOURCE-GLIMMER-1', auto_submit = true })
+assert(type(chat) == 'table', 'glimmer chat created from source spec')
+test(wait_completed(chat), 'source-factory request completed through real Chat path')
+test(#transport.calls == 1 and transport.calls[1].prompt == 'SOURCE-GLIMMER-1', 'transport invoked exactly once')
+local recs = stats.recent(chat.bufnr)
+test(#recs == 1, 'exactly one statistics record (got ' .. #recs .. ')')
+local r = recs[1] or {}
+test(r.status == 'success' and r.prompt_tokens == 1204 and r.cached_prompt_tokens == 980 and r.generated_tokens == 312,
+  'source-factory record has success + tokens')
+test(r.finish_reason == 'stop', 'source-factory record has finish reason')
+
+-- :GlimmerStats, executed against the current (glimmer) buffer.
+local printed = {}
+local real_print = print
+print = function(...)
+  printed[#printed + 1] = table.concat({ ... }, ' ')
+end
+vim.api.nvim_set_current_buf(chat.bufnr)
+vim.cmd('GlimmerStats')
+print = real_print
+local report_text = table.concat(printed, '\n')
+test(report_text:find('Request statistics', 1, true) ~= nil, ':GlimmerStats prints a report')
+test(report_text:find('prompt=1204', 1, true) ~= nil and report_text:find('cached=980', 1, true) ~= nil, ':GlimmerStats shows tokens')
+test(report_text:find('generated=312', 1, true) ~= nil and report_text:find('finish=stop', 1, true) ~= nil, ':GlimmerStats shows generated + finish')
+test(report_text:find('SECRET', 1, true) == nil, ':GlimmerStats output contains no sensitive markers')
+
+-- :GlimmerStatsClear, executed against the same buffer.
+printed = {}
+print = function(...)
+  printed[#printed + 1] = table.concat({ ... }, ' ')
+end
+vim.cmd('GlimmerStatsClear')
+print = real_print
+test(table.concat(printed, '\n'):find('Cleared 1', 1, true) ~= nil, ':GlimmerStatsClear reports one removal')
+test(#stats.recent(chat.bufnr) == 0, ':GlimmerStatsClear removed the statistics')
+
+-- Non-Glimmer adapter (ollama from the source spec): no handler, no records.
+local plain = cc.chat({ params = { adapter = 'ollama' }, user_prompt = 'SOURCE-PLAIN-1', auto_submit = true })
+assert(type(plain) == 'table', 'ollama chat created from source spec')
+test(wait_completed(plain), 'ollama request completed')
+test(plain.adapter.opts.request == nil, 'ollama adapter carries no request handler')
+test(#stats.recent(plain.bufnr) == 0, 'no statistics recorded for ollama')
+
+-- ---------------------------------------------------------------------
+
+print(('--- %d checks, %d failures'):format(checks, fails))
+vim.cmd(fails == 0 and 'qa!' or 'cq!')
