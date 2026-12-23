@@ -75,7 +75,8 @@ local function usage_chunk(prompt, cached, generated)
   })
 end
 
--- Returns the last user prompt and the body's reasoning_effort field.
+-- Returns the last user prompt, the body's reasoning_effort field, and
+-- whether any message carries reasoning (it must never be resent).
 local function last_user_prompt(request_opts)
   local ok, lines = pcall(vim.fn.readfile, request_opts.body_file)
   if not ok then
@@ -85,18 +86,22 @@ local function last_user_prompt(request_opts)
   if not ok2 or type(decoded) ~= 'table' or type(decoded.messages) ~= 'table' then
     return nil
   end
+  local resent = false
+  for _, m in ipairs(decoded.messages) do
+    resent = resent or m.reasoning ~= nil or m.reasoning_content ~= nil
+  end
   for i = #decoded.messages, 1, -1 do
     local m = decoded.messages[i]
     if m.role == 'user' and type(m.content) == 'string' then
-      return m.content, decoded.reasoning_effort
+      return m.content, decoded.reasoning_effort, resent, decoded.messages
     end
   end
 end
 
 local function fake_post(request_opts)
-  local prompt, effort = last_user_prompt(request_opts)
+  local prompt, effort, resent, messages = last_user_prompt(request_opts)
   local script = transport.scripts[prompt]
-  transport.calls[#transport.calls + 1] = { prompt = prompt, url = request_opts.url, effort = effort }
+  transport.calls[#transport.calls + 1] = { prompt = prompt, url = request_opts.url, effort = effort, resent = resent, messages = messages }
   local state = { cancelled = false }
   local job = {
     args = { 'fake-transport' },
@@ -326,6 +331,45 @@ vim.g.glimmer_reasoning_effort = 'max'
 local invalid_body = require('codecompanion.http').merge_body(effort_chat.adapter, { messages = {} })
 test(invalid_body.reasoning_effort == default_effort, 'an unsupported level is replaced by the default (the server would reject it)')
 vim.g.glimmer_reasoning_effort = 'low'
+
+-- Reasoning: llama.cpp streams `reasoning_content`; it is shown in the
+-- chat buffer but never sent back in later requests.
+local function reasoning_chunk(text)
+  return sse({ choices = { { index = 0, delta = { role = 'assistant', reasoning_content = text }, finish_reason = nil } } })
+end
+transport.scripts['SOURCE-REASON-1'] = {
+  { line = reasoning_chunk('Weighing the store ') },
+  { line = reasoning_chunk('against the handler.') },
+  { line = content_chunk('First answer.') },
+  { line = finish_chunk('stop') },
+  { line = usage_chunk(900, 0, 40) },
+  { finish = true },
+}
+transport.scripts['SOURCE-REASON-2'] = transport.scripts['SOURCE-PLAIN-1']
+local rchat = cc.chat({ params = { adapter = 'glimmer' }, user_prompt = 'SOURCE-REASON-1', auto_submit = true })
+test(wait_completed(rchat), 'reasoning request completed')
+local rtext = table.concat(vim.api.nvim_buf_get_lines(rchat.bufnr, 0, -1, false), '\n')
+test(rtext:find('Weighing the store against the handler.', 1, true) ~= nil and rtext:find('First answer.', 1, true) ~= nil,
+  'streamed reasoning and the answer are both shown in the chat buffer')
+local stored
+for _, m in ipairs(rchat.messages) do
+  if m.role == config.constants.LLM_ROLE and m.content == 'First answer.' then
+    stored = m
+  end
+end
+test(stored ~= nil and stored.reasoning ~= nil and tostring(type(stored.reasoning) == 'table' and stored.reasoning.content or stored.reasoning):find('Weighing', 1, true) ~= nil,
+  'CodeCompanion stores the reasoning with the answer', vim.inspect(stored and stored.reasoning))
+rchat:add_buf_message({ role = config.constants.USER_ROLE, content = 'SOURCE-REASON-2' })
+local calls_before = #transport.calls
+rchat:submit()
+test(wait_until(function() return #transport.calls > calls_before end, 4000) and wait_completed(rchat), 'follow-up request completed')
+local follow = transport.calls[#transport.calls]
+local has_answer = false
+for _, m in ipairs(follow.messages or {}) do
+  has_answer = has_answer or m.content == 'First answer.'
+end
+test(follow.prompt == 'SOURCE-REASON-2' and has_answer and follow.resent == false,
+  'the follow-up request resends the earlier answer but not its reasoning')
 
 -- Non-Glimmer adapter (ollama from the source spec): no handler, no records.
 local plain = cc.chat({ params = { adapter = 'ollama' }, user_prompt = 'SOURCE-PLAIN-1', auto_submit = true })

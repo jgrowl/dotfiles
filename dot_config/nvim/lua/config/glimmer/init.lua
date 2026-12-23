@@ -108,6 +108,56 @@ local function add_reasoning_effort(adapter)
   end
 end
 
+---Show Glimmer's reasoning in the chat buffer, as CodeCompanion does for
+---DeepSeek (display.chat.show_reasoning, folded by fold_reasoning),
+---without sending it back. llama.cpp streams it as `reasoning_content`,
+---which the OpenAI-compatible adapter otherwise drops. Once extracted,
+---CodeCompanion stores it on the message and that adapter would resend it
+---as `reasoning`; Muse-Glimmer's template renders that into the prompt, so
+---every later request would carry all earlier reasoning. Stripping it
+---keeps prompts as they were measured.
+local function show_reasoning(adapter)
+  local handlers = adapter.handlers
+
+  handlers.parse_message_meta = function(_, data)
+    local text = type(data) == 'table' and data.extra and data.extra.reasoning_content
+
+    if type(text) == 'string' and text ~= '' then
+      data.output.reasoning = { content = text }
+
+      -- A reasoning-only chunk must not count as an empty answer.
+      if data.output.content == '' then
+        data.output.content = nil
+      end
+    end
+
+    return data
+  end
+
+  handlers.form_reasoning = function(_, parts)
+    local out = {}
+
+    for _, part in ipairs(parts or {}) do
+      out[#out + 1] = type(part) == 'table' and part.content or part
+    end
+
+    return table.concat(out)
+  end
+
+  local form_messages = handlers.form_messages
+
+  handlers.form_messages = function(self, messages)
+    local body = form_messages(self, messages)
+
+    for _, message in ipairs(type(body) == 'table' and body.messages or {}) do
+      message.reasoning = nil
+      message.reasoning_content = nil
+    end
+
+    return body
+  end
+end
+
 function M.adapter()
   local adapter = require('codecompanion.adapters').extend('openai_compatible', {
     name = M.ADAPTER,
@@ -162,6 +212,7 @@ function M.adapter()
   instrumentation.install_request_handler(adapter)
   instrumentation.effort_provider = M.reasoning_effort
   add_reasoning_effort(adapter)
+  show_reasoning(adapter)
 
   return adapter
 end
