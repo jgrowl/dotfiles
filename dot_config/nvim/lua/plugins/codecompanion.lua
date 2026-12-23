@@ -131,6 +131,19 @@ local function glimmer_hook(tool_name, original)
 end
 
 -----------------------------------------------------------------------
+-- Glimmer context budget
+-----------------------------------------------------------------------
+
+-- Working budget for CodeCompanion context management in Glimmer chats:
+-- tool results older than three user turns are cleared from 52K tokens
+-- (65%) and the chat is compacted by Glimmer from 68K tokens (85%).
+-- Tune here; the llama.cpp server limit is unaffected.
+local GLIMMER_WORKING_CONTEXT = 80000
+
+-- The server is configured for 524,288 tokens; keep generation headroom.
+local GLIMMER_MAX_PROMPT_TOKENS = 500000
+
+-----------------------------------------------------------------------
 -- Rule groups
 -----------------------------------------------------------------------
 
@@ -792,6 +805,26 @@ return {
             schema = {
               model = {
                 default = 'muse-glimmer-1.5',
+
+                -- llama.cpp lists bare model ids, so CodeCompanion would
+                -- know no context window and never run its context
+                -- management for Glimmer. context_window is a working
+                -- budget, not the server limit: CodeCompanion clears tool
+                -- results older than three user turns at 65% of it and
+                -- compacts the chat at 85%. max_prompt_tokens is the real
+                -- server limit minus generation headroom; CodeCompanion
+                -- refuses to send above it. A fixed list also avoids
+                -- querying /v1/models.
+                choices = {
+                  ['muse-glimmer-1.5'] = {
+                    formatted_name = 'Muse-Glimmer 1.5',
+
+                    meta = {
+                      context_window = GLIMMER_WORKING_CONTEXT,
+                      max_prompt_tokens = GLIMMER_MAX_PROMPT_TOKENS,
+                    },
+                  },
+                },
               },
             },
           })

@@ -63,6 +63,10 @@ tripwire "rules can be added to a chat from a group config (Glimmer rule groups)
   interactions/shared/rules/init.lua 'function Rules.add_to_chat_from_config(chat, args)'
 tripwire "default MCP servers attach through helpers.start_mcp_servers (Glimmer skips it)" \
   interactions/chat/init.lua 'helpers.start_mcp_servers(chat, servers_to_add)'
+tripwire "context management triggers scale the model context_window (Glimmer budget)" \
+  interactions/chat/helpers/context.lua 'trigger = math.floor(trigger * context_window)'
+tripwire "the send limit prefers max_prompt_tokens over context_window (Glimmer budget)" \
+  adapters/shared.lua 'fields = { "max_prompt_tokens", "context_window" }'
 tripwire "ToolFinished event carries the tool name (Glimmer tool statistics)" \
   interactions/chat/tools/orchestrator.lua 'utils.fire("ToolFinished", {'
 tripwire "tool output is dispatched to on_tool_output callbacks (Glimmer output sizes)" \

@@ -100,6 +100,48 @@ local ok_all, err_all = xpcall(function()
   end
   check(defaults ~= '', 'config still has default MCP servers (for other adapters)', defaults)
 
+  -- Context budget: Glimmer gets a working budget for context
+  -- management and the real limit for sending; other adapters keep theirs.
+  local shared = require 'codecompanion.adapters.shared'
+  local ctx_helpers = require 'codecompanion.interactions.chat.helpers.context'
+  local gchat = open(REPO, 'glimmer')
+  local ga = gchat.adapter
+  check(shared.context_window(ga) == 80000 and shared.input_limit(ga) == 500000, 'Glimmer context window 80000 (budget), input limit 500000',
+    tostring(shared.context_window(ga)) .. '/' .. tostring(shared.input_limit(ga)))
+  check(ctx_helpers.trigger_context_management(ga, { operation = 'editing' }) == 52000
+    and ctx_helpers.trigger_context_management(ga, { operation = 'compaction' }) == 68000, 'Glimmer clears old tool results from 52000 tokens and compacts from 68000')
+  local ochat = open(REPO, 'openai_responses')
+  check(shared.context_window(ochat.adapter) ~= 80000 and shared.input_limit(ochat.adapter) ~= 500000, 'other adapters keep their own context limits',
+    tostring(shared.context_window(ochat.adapter)))
+
+  -- Real context editing on a Glimmer chat between the two thresholds:
+  -- a tool result from three user turns ago is cleared, a current one kept,
+  -- and no compaction (which would contact the model) is started.
+  local tokens = require 'codecompanion.utils.tokens'
+  local base = tokens.get_tokens(gchat.messages)
+  local unit = 'alpha beta gamma delta\n'
+  local per_unit = tokens.calculate(unit)
+  local filler = string.rep(unit, math.floor((58000 - base) / per_unit))
+  local cycle = gchat.cycle + 3
+  gchat.cycle = cycle
+  local function tool_pair(id, at_cycle, content)
+    table.insert(gchat.messages, { role = 'llm', content = '', tools = { calls = { { id = id, type = 'function', ['function'] = { name = 'read_numbered', arguments = '{}' } } } }, _meta = { cycle = at_cycle } })
+    table.insert(gchat.messages, { role = 'tool', content = content, tools = { call_id = id }, _meta = { cycle = at_cycle } })
+    return gchat.messages[#gchat.messages]
+  end
+  local old_result = tool_pair('old-call', cycle - 3, filler)
+  local new_result = tool_pair('new-call', cycle, 'CURRENT RESULT')
+  local total = tokens.get_tokens(gchat.messages)
+  local compact = require 'codecompanion.interactions.chat.context_management.compaction'
+  local real_compact, compacted = compact.compact, false
+  compact.compact = function() compacted = true return false end
+  local compacting = require('codecompanion.interactions.chat.context_management').apply(gchat)
+  compact.compact = real_compact
+  say(('context editing fixture: %d estimated tokens'):format(total))
+  check(total > 52000 and total < 68000, 'fixture lies between the editing and compaction thresholds', total)
+  check(not compacting and not compacted and old_result.content:find('Tool result cleared', 1, true) ~= nil and new_result.content == 'CURRENT RESULT',
+    'context editing clears the old tool result, keeps the current one, and does not compact')
+
   -- Fallback: a broken rules API loads everything for Glimmer.
   local rules = require 'codecompanion.interactions.shared.rules'
   local real = rules.add_to_chat_from_config
