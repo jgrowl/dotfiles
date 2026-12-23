@@ -29,11 +29,11 @@ Use the same steps for every run so results are comparable:
    the deployed config state (`chezmoi status ~/.config/nvim`).
 2. `cd ~/.local/share/chezmoi` and open a new Glimmer chat with `<leader>mg`
    (one chat per run; long chats are a separate variable).
-3. Submit the benchmark prompt unchanged: trace the request-statistics
-   implementation (installation, request-to-chat association, cancellation
-   before usage arrives, duplicate prevention for late callbacks, retention,
-   cleanup on close), citing `path:line` with the relevant code in backticks.
-4. When the answer is complete, run `:GlimmerStats` and keep the output. The
+3. Paste the text of `benchmarks/stats-trace.md` unchanged as the prompt.
+   It asks six questions about the request-statistics implementation and
+   requires `path:line` citations with the code quoted in backticks, which
+   the citation checker can verify.
+4. When the answer is complete, run `:Glimmer stats` and keep the output. The
    `Totals:` line gives requests, tool-call requests, generated and uncached
    tokens, duration and prompt growth. Retention is 50 requests per chat; the
    line notes any older requests that were dropped. The `Tools:` line gives
@@ -43,6 +43,7 @@ Use the same steps for every run so results are comparable:
    rejected or cancelled at the approval prompt are not counted.
 5. Save the final answer only (visual-select it in the chat buffer, then
    `:'<,'>w /tmp/glimmer-answer.md`) and run the citation checker on it.
-6. Record: revision, the `Totals:` and `Tools:` lines, the checker summary
-   line and anchored accuracy, and whether the answer ended with an
-   unexecuted "next step" announcement.
+6. Grade the facts against `benchmarks/stats-trace.answers.md`.
+7. Record: revision, the `Totals:` and `Tools:` lines, the checker summary
+   line and anchored accuracy, the per-question grades, and whether the
+   answer ended with an unexecuted "next step" announcement.
