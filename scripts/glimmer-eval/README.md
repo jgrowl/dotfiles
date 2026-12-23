@@ -75,7 +75,7 @@ revision `05e022e`, each scored against the revision it ran on):
 |---|---|---|---|---|
 | xhigh | 6/6, 6/6 | 94%, 92% | 103 s, 134 s | 8.2k, 10.7k |
 | high | 6/6, 6/6 | 92%, 91% | 82 s, 93 s | 6.3k, 6.9k |
-| medium | 6/6, 6/6 | 54%, 77% | 62 s, 43 s | 4.3k, 3.0k |
+| medium | 6/6, 6/6 | 81%, 77% | 62 s, 43 s | 4.3k, 3.0k |
 | low | 6/6, 6/6 | 96%, 75% | 50 s, 48 s | 3.5k, 3.6k |
 
 `high` kept xhigh's accuracy in 25-35% less time. `medium` and `low` were
@@ -85,7 +85,7 @@ the `high` default.
 After `read_file` results were numbered 1-based in Glimmer chats
 (`56b11d3`), three `high` runs took 6-7 requests and 10-12 tool calls,
 down from 8-16 and 15-28, with similar duration (87-94 s) and citations
-(97%, 76%, 98% exact).
+(97%, 79%, 98% exact).
 
 A harder benchmark, `nav-access` (the read-access path across navigation,
 the read_file approval policy and buffer handling; two runs per level at
@@ -93,8 +93,18 @@ the read_file approval policy and buffer handling; two runs per level at
 
 | Level | Correct | Exact citations | Duration | Generated tokens |
 |---|---|---|---|---|
-| xhigh | 6/6, 6/6 | 100%, 80% | 253 s, 149 s | 20.4k, 10.9k |
-| high | 6/6, 6/6 | 95%, 87% | 173 s, 158 s | 13.4k, 13.1k |
+| xhigh | 6/6, 6/6 | 100%, 96% | 253 s, 149 s | 20.4k, 10.9k |
+| high | 6/6, 6/6 | 95%, 91% | 173 s, 158 s | 13.4k, 13.1k |
+
+Every run there searched for alternations such as `a|b` as literal text
+with `grep_numbered`, found nothing, and fell back to `grep_search` or
+whole-file reads (20-36 tool calls). With a retry as a regex (`d62d3c2`),
+two `high` runs took 13-14 tool calls and 108-147 s, all six answers
+correct, with 93% and 97% exact citations.
+
+Figures above use the checker as of the nav-access results, which also
+matches code quoted across several cited lines on one line, with `...`
+for elisions; earlier versions counted such citations as misses.
 
 Citations are checked against the working tree, so re-score a saved
 answer against the revision it ran on (`meta.txt`), for example from a

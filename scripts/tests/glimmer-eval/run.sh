@@ -49,6 +49,7 @@ cat > "$tmp/answer.md" <<'EOF'
 7. Past EOF: lua/config/stats.lua:40-45 holds the cleanup.
 8. Ambiguous basename shared.lua:1 and untracked lua/config/untracked.lua:1.
 9. A URL https://example.com/app.js:10 is not a citation.
+10. Wrong lines for elided code: `function M.record ... end` at lua/config/stats.lua:4-5.
 
 The record function (lua/config/stats.lua:5-7):
 
@@ -67,9 +68,10 @@ in_range     answer:8  lua/config/stats.lua:10-12
 out_of_range answer:9  lua/config/stats.lua:40-45  file has 12 lines
 unresolved   answer:10  shared.lua:1  ambiguous
 unresolved   answer:10  lua/config/untracked.lua:1  not tracked
-ok           answer:13  lua/config/stats.lua:5-7  anchor `function M.record(chat, entry)`
-citations=10 ok=4 in_range=1 offset=1 anchor_miss=1 out_of_range=1 unresolved=2
-anchored accuracy: 4/6 (67%)
+anchor_miss  answer:12  lua/config/stats.lua:4-5  `function M.record ... end` not in file
+ok           answer:14  lua/config/stats.lua:5-7  anchor `function M.record(chat, entry)`
+citations=11 ok=4 in_range=1 offset=1 anchor_miss=2 out_of_range=1 unresolved=2
+anchored accuracy: 4/7 (57%)
 EOF
 
 (cd "$tmp" && nvim --headless --clean -l "$checker" "$tmp/answer.md" "$proj" > "$tmp/actual.txt" 2>&1)
@@ -88,11 +90,11 @@ fi
 
 # The second line quotes code in a double-backtick span with prose
 # between spans; only the code is an anchor.
-printf '# Clean\nSee `M.MAX_PER_CHAT = 50` at lua/config/stats.lua:4.\n- `lua/config/stats.lua:6` — `` `function M.record(chat, entry)` `` records a request for the chat.\n' > "$tmp/clean.md"
+printf '# Clean\nSee `M.MAX_PER_CHAT = 50` at lua/config/stats.lua:4.\n- `lua/config/stats.lua:6` — `` `function M.record(chat, entry)` `` records a request for the chat.\n- Guard across lines lua/config/stats.lua:7-9: `if not valid_chat(chat) then return nil end`.\n- Elided lua/config/stats.lua:6-9: `function M.record(chat, entry) ... end`.\n' > "$tmp/clean.md"
 (cd "$tmp" && nvim --headless --clean -l "$checker" "$tmp/clean.md" "$proj" > "$tmp/clean.txt" 2>&1)
 rc=$?
 
-if ((rc != 0)) || ! grep -qx 'citations=2 ok=2 in_range=0 offset=0 anchor_miss=0 out_of_range=0 unresolved=0' "$tmp/clean.txt"; then
+if ((rc != 0)) || ! grep -qx 'citations=4 ok=4 in_range=0 offset=0 anchor_miss=0 out_of_range=0 unresolved=0' "$tmp/clean.txt"; then
   echo "FAIL  clean answer: exit $rc"
   cat "$tmp/clean.txt"
   status=1

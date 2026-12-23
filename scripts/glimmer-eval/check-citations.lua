@@ -304,6 +304,37 @@ local function classify(c, anchors)
       return 'ok', 'anchor `' .. anchor .. '`'
     end
 
+    -- Code quoted across several cited lines on one line, possibly with
+    -- an elision ("..." or "…"): every part, in order, in the cited
+    -- lines joined by spaces.
+    local joined = squash(table.concat(rows, ' ', c.first, c.last))
+    local parts, pos = {}, 1
+
+    for part in (anchor:gsub('…', '...') .. '...'):gmatch '(.-)%.%.%.' do
+      part = vim.trim(part)
+
+      if part ~= '' then
+        parts[#parts + 1] = part
+      end
+    end
+
+    local spans = #parts > 0 and (c.last > c.first or #parts > 1)
+
+    for _, part in ipairs(spans and parts or {}) do
+      local _, e = joined:find(part, pos, true)
+
+      if not e then
+        spans = false
+        break
+      end
+
+      pos = e + 1
+    end
+
+    if spans then
+      return 'ok', 'anchor `' .. anchor .. '` (across lines)'
+    end
+
     local found_any = false
 
     for n, row in ipairs(rows) do
