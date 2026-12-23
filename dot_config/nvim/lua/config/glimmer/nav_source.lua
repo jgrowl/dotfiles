@@ -266,7 +266,11 @@ local function grep_numbered(ctx, args, retried)
 
   if total == 0 then
     if r.code == 1 then
-      local text = 'No matches for ' .. vim.inspect(query) .. ' in ' .. rel .. '. ripgrep skips ignored, hidden and binary files; no match does not prove absence.'
+      local text = 'No matches for '
+        .. vim.inspect(query)
+        .. ' in '
+        .. rel
+        .. '. ripgrep skips ignored, hidden and binary files; no match does not prove absence.'
 
       -- A literal search for regex syntax (seen in every benchmark run:
       -- "a|b" meant as alternation) finds nothing. Told so, the model
@@ -334,7 +338,13 @@ local function grep_numbered(ctx, args, retried)
   end
 
   local out = {
-    'Search: ' .. (args.regex == true and 'regex ' or 'text ') .. vim.inspect(query) .. (args.ignore_case == true and ' (ignore case)' or '') .. ' in ' .. rel .. (retried and ' (no literal match, so searched as a regex)' or ''),
+    'Search: '
+      .. (args.regex == true and 'regex ' or 'text ')
+      .. vim.inspect(query)
+      .. (args.ignore_case == true and ' (ignore case)' or '')
+      .. ' in '
+      .. rel
+      .. (retried and ' (no literal match, so searched as a regex)' or ''),
     'Matches: ' .. shown .. ' shown of ' .. total .. ' (1-based line numbers; disk contents; ignored, hidden and binary files not searched)',
     '',
   }

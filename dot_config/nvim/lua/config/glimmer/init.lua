@@ -880,7 +880,8 @@ local function trust_command(arg)
   end
 
   local list = trust.trusted_commands(root)
-  local lines = { string.format('Trusted commands in %s (run without a prompt in Glimmer chats, except after external content):', vim.fn.fnamemodify(root, ':~')) }
+  local lines =
+    { string.format('Trusted commands in %s (run without a prompt in Glimmer chats, except after external content):', vim.fn.fnamemodify(root, ':~')) }
 
   for _, c in ipairs(list) do
     lines[#lines + 1] = '  ' .. c

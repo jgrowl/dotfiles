@@ -389,9 +389,7 @@ local function new_state(send_opts, wrap_opts)
     end
   end
 
-  local now = (wrap_opts and wrap_opts.now)
-    or (type(stats) == 'table' and type(stats.now) == 'function' and stats.now)
-    or os.clock
+  local now = (wrap_opts and wrap_opts.now) or (type(stats) == 'table' and type(stats.now) == 'function' and stats.now) or os.clock
 
   return {
     chat = resolve_chat(send_opts, wrap_opts),
@@ -668,12 +666,9 @@ function M.wrap_client(client, opts)
     return client
   end
 
-  local wrapped_send = M.wrap_send(
-    function(payload, send_opts)
-      return client:send(payload, send_opts)
-    end,
-    opts
-  )
+  local wrapped_send = M.wrap_send(function(payload, send_opts)
+    return client:send(payload, send_opts)
+  end, opts)
 
   local proxy = setmetatable({}, { __index = client })
 

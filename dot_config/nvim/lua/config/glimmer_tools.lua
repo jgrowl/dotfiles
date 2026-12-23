@@ -37,6 +37,7 @@ function M.workspace_root()
 end
 
 -- Lua patterns matched against each path segment (case-insensitive).
+-- stylua: ignore start
 local SENSITIVE_SEGMENTS = {
   '^%.env$', '^%.env%.', '^%.envrc$',
   '%.pem$', '%.key$', '%.p12$', '%.pfx$', '%.jks$', '%.kdbx$', '%.keystore$',
@@ -46,16 +47,17 @@ local SENSITIVE_SEGMENTS = {
   'credential', 'secret',
   '^%.ssh$', '^%.gnupg$', '^%.aws$', '^%.docker$', '^%.kube$', '^%.password%-store$',
 }
+-- stylua: ignore end
 
 ---@param rel string path relative to the workspace (or as written)
 ---@return boolean
 function M.is_sensitive(rel)
   local lower = rel:lower()
-  if lower:find('%.git/config$') or lower == '.git/config' then
+  if lower:find '%.git/config$' or lower == '.git/config' then
     return true
   end
   -- ':' also separates segments so git object names like HEAD:.env are caught.
-  for segment in lower:gmatch('[^/:]+') do
+  for segment in lower:gmatch '[^/:]+' do
     for _, pat in ipairs(SENSITIVE_SEGMENTS) do
       if segment:find(pat) then
         return true
@@ -108,14 +110,14 @@ end
 -- Shell command analysis (commands run as `sh -c`, which is dash here)
 ---------------------------------------------------------------------------
 
-local SH_IS_DASH = (vim.uv.fs_realpath('/bin/sh') or ''):match('dash$') ~= nil
+local SH_IS_DASH = (vim.uv.fs_realpath '/bin/sh' or ''):match 'dash$' ~= nil
 
 ---Split a command line into simple commands. Returns nil for any construct
 ---the policy does not model (substitutions, variables, subshells, ...).
 ---@param s string
 ---@return table[]|nil commands, string|nil reason
 function M.parse(s)
-  if type(s) ~= 'string' or s:find('[\n\r]') then
+  if type(s) ~= 'string' or s:find '[\n\r]' then
     return nil, 'multi-line or missing command'
   end
 
@@ -157,7 +159,7 @@ function M.parse(s)
         return nil, 'unterminated quote'
       end
       local inner = s:sub(i + 1, j - 1)
-      if inner:find('[%$`\\]') then
+      if inner:find '[%$`\\]' then
         return nil, 'expansion inside double quotes'
       end
       word, in_word, quoted_any = word .. inner, true, true
@@ -179,7 +181,7 @@ function M.parse(s)
       end
     elseif c == '>' or c == '<' then
       -- A preceding all-digit unquoted word is the redirected fd.
-      local fd = (in_word and not quoted_any and word:match('^%d+$')) and word or nil
+      local fd = (in_word and not quoted_any and word:match '^%d+$') and word or nil
       if fd then
         word, in_word = '', false
       else
@@ -187,21 +189,20 @@ function M.parse(s)
       end
       local op = c
       i = i + 1
-      while s:sub(i, i):match('[<>&|]') do
+      while s:sub(i, i):match '[<>&|]' do
         op = op .. s:sub(i, i)
         i = i + 1
       end
-      while s:sub(i, i):match('[ \t]') do
+      while s:sub(i, i):match '[ \t]' do
         i = i + 1
       end
       local j = i
-      while j <= n and not s:sub(j, j):match('[%s|;&<>\'"]') do
+      while j <= n and not s:sub(j, j):match '[%s|;&<>\'"]' do
         j = j + 1
       end
       local target = s:sub(i, j - 1)
       i = j
-      local ok = (op == '>' or op == '>>' or op == '>|') and target == '/dev/null'
-        or (op == '>&' and (target == '1' or target == '2'))
+      local ok = (op == '>' or op == '>>' or op == '>|') and target == '/dev/null' or (op == '>&' and (target == '1' or target == '2'))
       if not ok then
         return nil, 'redirection other than to /dev/null or 2>&1'
       end
@@ -235,7 +236,7 @@ function M.parse(s)
     if first.text == '{' or first.text == '}' or first.text == '!' then
       return nil, 'grouping'
     end
-    if first.text:find('=') then
+    if first.text:find '=' then
       return nil, 'variable assignment'
     end
   end
@@ -293,11 +294,11 @@ local function check_args(words, spec, root)
     elseif t == '--' then
       dashdash = true
     elseif is_flag(t) and not dashdash then
-      info.flags[t:match('^(%-%-[^=]+)=') or t] = true
+      info.flags[t:match '^(%-%-[^=]+)=' or t] = true
       if spec.value_flags and spec.value_flags[t] then
         value_next = true
       end
-      local long, value = t:match('^(%-%-[^=]+)=(.*)$')
+      local long, value = t:match '^(%-%-[^=]+)=(.*)$'
       long = long or (t:sub(1, 2) == '--' and t or nil)
       if long then
         for _, bad in ipairs(spec.deny_long or {}) do
@@ -312,7 +313,7 @@ local function check_args(words, spec, root)
         end
       else
         local letters = t:sub(2)
-        for ch in (spec.deny_short or ''):gmatch('.') do
+        for ch in (spec.deny_short or ''):gmatch '.' do
           if letters:find(ch, 1, true) then
             return false, 'flag -' .. ch
           end
@@ -348,6 +349,7 @@ local function check_args(words, spec, root)
   return true, nil, info
 end
 
+-- stylua: ignore start
 local SPECS = {
   -- Report-only checkers; CHECKERS below restricts their flags and
   -- requires explicit files.
@@ -401,6 +403,7 @@ local SPECS = {
     },
   },
 }
+-- stylua: ignore end
 SPECS.egrep, SPECS.fgrep, SPECS.fd = SPECS.grep, SPECS.grep, SPECS.fdfind
 
 ---sed: only print/quit scripts such as `10,40p`, `/re/p`, `5q`; no -i/-f.
@@ -437,7 +440,7 @@ local function check_sed(words, root)
     return str, false
   end
   for _, script in ipairs(scripts) do
-    for piece in (script .. ';'):gmatch('([^;]*);') do
+    for piece in (script .. ';'):gmatch '([^;]*);' do
       local rest, had = strip_addr(vim.trim(piece))
       if had and rest:sub(1, 1) == ',' then
         rest = strip_addr(rest:sub(2))
@@ -508,7 +511,7 @@ end
 ---Do any short-flag clusters contain one of `letters`?
 local function short_has(flags, letters)
   for f in pairs(flags) do
-    if f:match('^%-[^-]') and f:sub(2):find('[' .. letters .. ']') then
+    if f:match '^%-[^-]' and f:sub(2):find('[' .. letters .. ']') then
       return true
     end
   end
@@ -523,7 +526,7 @@ local function list_only(flags, long_list, booleans, listing)
     end
   end
   for f in pairs(flags) do
-    local letters = f:match('^%-([^-].*)$')
+    local letters = f:match '^%-([^-].*)$'
     if letters and not letters:find('[^' .. booleans .. ']') and letters:find('[' .. listing .. ']') then
       return true
     end
@@ -548,18 +551,17 @@ local function grep_exposure(info, root)
   if not recursive or list_only(info.flags, GREP_LIST, 'rinwxvsHhIlLcqEFG', 'lLcq') then
     return nil
   end
-  return sensitive_in(
-    vim.list_extend({ 'rg', '--files', '--hidden', '--no-ignore', '--glob', '!.git', '--' }, scope(info.paths, root)),
-    root
-  )
+  return sensitive_in(vim.list_extend({ 'rg', '--files', '--hidden', '--no-ignore', '--glob', '!.git', '--' }, scope(info.paths, root)), root)
 end
 
 ---Git output that includes file contents, across tracked files and history.
 local GIT_PATCH_FLAGS = { '-p', '--patch', '-u', '--word-diff', '--full-diff' }
+-- stylua: ignore start
 local GIT_SUMMARY_FLAGS = {
   '--stat', '--numstat', '--shortstat', '--dirstat', '--name-only', '--name-status',
   '--summary', '--compact-summary', '--quiet', '--exit-code', '--no-patch', '-s',
 }
+-- stylua: ignore end
 ---For diff, show and log: list exactly the files whose content the
 ---command would print, by running it with --name-only, and report a
 ---sensitive one. Only when every revision argument is a commit (or a
@@ -574,16 +576,18 @@ local function shown_files(sub, info, root, rest)
   end
 
   for f in pairs(info.flags) do
-    if f:match('^%-L') then
+    if f:match '^%-L' then
       return false
     end
   end
 
   -- Options taking a separate value; the value is not a revision or path.
+  -- stylua: ignore start
   local takes_value = {
     ['-n'] = true, ['--max-count'] = true, ['--skip'] = true, ['--since'] = true, ['--until'] = true,
     ['--after'] = true, ['--before'] = true, ['--author'] = true, ['--committer'] = true, ['--grep'] = true,
   }
+  -- stylua: ignore end
 
   -- git requires options before revisions and paths, so the listing
   -- options go just before the first of those (after the user's own
@@ -650,7 +654,7 @@ local function git_exposure(sub, info, root, rest)
     patch = patch or info.flags[f]
   end
   for f in pairs(info.flags) do
-    patch = patch or f:match('^%-U') or f:match('^%-%-unified') or f:match('^%-L') or f:match('^%-%-word%-diff')
+    patch = patch or f:match '^%-U' or f:match '^%-%-unified' or f:match '^%-L' or f:match '^%-%-word%-diff'
   end
   local content = sub == 'grep' or sub == 'cat-file' or ((sub == 'log' or sub == 'stash') and patch)
   if sub == 'diff' or sub == 'show' then
@@ -700,6 +704,7 @@ function M.changed_files_ok(root)
   return true
 end
 
+-- stylua: ignore start
 local GIT_READ = {
   status = true, diff = true, log = true, show = true, ['ls-files'] = true,
   ['ls-tree'] = true, grep = true, blame = true, ['rev-parse'] = true,
@@ -711,6 +716,7 @@ local GIT_BRANCH_LIST = {
   ['--remotes'] = true, ['-v'] = true, ['-vv'] = true, ['--verbose'] = true,
   ['--show-current'] = true, ['--no-color'] = true,
 }
+-- stylua: ignore end
 
 ---git: read-only subcommands, no global options except --no-pager.
 local function check_git(words, root)
@@ -767,6 +773,7 @@ end
 -- the listed flags are accepted: stylua and luac write files without
 -- --check and -p, and shellcheck -x / --source-path would follow sourced
 -- files outside the workspace and print their lines.
+-- stylua: ignore start
 local CHECKERS = {
   luac = { required = '-p', flags = { ['-p'] = true } },
   stylua = {
@@ -780,6 +787,7 @@ local CHECKERS = {
     },
   },
 }
+-- stylua: ignore end
 
 ---Explicit workspace files only (directories could reach sensitive files
 ---that the path checks never saw), and only the allowed flags.
@@ -866,7 +874,7 @@ function M.auto_allow(tool_name, args)
   elseif tool_name == 'grep_search' then
     -- Returns only `path:line` locations (never line text), rooted at the cwd.
     local glob = args.include_pattern
-    return glob == nil or glob == '' or (not glob:find('%.%.') and not M.is_sensitive(glob))
+    return glob == nil or glob == '' or (not glob:find '%.%.' and not M.is_sensitive(glob))
   elseif tool_name == 'file_search' then
     return true -- file names only
   elseif tool_name == 'get_changed_files' then
@@ -945,7 +953,7 @@ end
 ---Glimmer-only system prompt addition, from ai/codecompanion/glimmer.md.
 ---@return string
 function M.instructions()
-  local path = vim.fn.expand('~/.config/nvim/ai/codecompanion/glimmer.md')
+  local path = vim.fn.expand '~/.config/nvim/ai/codecompanion/glimmer.md'
   local ok, lines = pcall(vim.fn.readfile, path)
   return ok and table.concat(lines, '\n') or ''
 end

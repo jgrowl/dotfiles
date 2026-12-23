@@ -92,13 +92,13 @@
 local M = {}
 
 -- Version this correction was developed and verified against.
-M.upstream_commit = "652e3584987ba559151b36c359e1bc918e46541f"
+M.upstream_commit = '652e3584987ba559151b36c359e1bc918e46541f'
 
 -- `utils.notify` is required lazily inside the guard so the module
 -- loads without the plugin's utility module on the path.
 local function notify_user(message)
-  local ok, utils = pcall(require, "codecompanion.utils")
-  if ok and type(utils) == "table" and type(utils.notify) == "function" then
+  local ok, utils = pcall(require, 'codecompanion.utils')
+  if ok and type(utils) == 'table' and type(utils.notify) == 'function' then
     utils.notify(message, vim.log.levels.WARN)
   end
 end
@@ -110,8 +110,8 @@ local installed_wrapper = nil
 
 -- Probe markers are deliberately synthetic and unique to this module.
 local PROBE = {
-  h1 = { "PROBE-H1-A intro", "", "# PROBE-H1-SECTION", "", "PROBE-H1-B body" },
-  h2 = { "PROBE-H2-A intro", "", "## PROBE-H2-SECTION", "", "PROBE-H2-B body" },
+  h1 = { 'PROBE-H1-A intro', '', '# PROBE-H1-SECTION', '', 'PROBE-H1-B body' },
+  h2 = { 'PROBE-H2-A intro', '', '## PROBE-H2-SECTION', '', 'PROBE-H2-B body' },
 }
 
 local state = {
@@ -149,14 +149,14 @@ end
 -- back to the global config, resolving functions against a synthetic
 -- adapter. Probe headings never equal either form.
 local function role_value(role, adapter)
-  if type(role) == "function" then
-    local ok, value = pcall(role, adapter or { name = "test_adapter", formatted_name = "Test" })
-    if ok and type(value) == "string" and value ~= "" then
+  if type(role) == 'function' then
+    local ok, value = pcall(role, adapter or { name = 'test_adapter', formatted_name = 'Test' })
+    if ok and type(value) == 'string' and value ~= '' then
       return value
     end
     return nil
   end
-  if type(role) == "string" and role ~= "" then
+  if type(role) == 'string' and role ~= '' then
     return role
   end
   return nil
@@ -166,23 +166,22 @@ end
 ---@param chat? table
 ---@return string|nil user, string|nil llm
 local function resolve_roles(chat)
-  if type(chat) == "table" and type(chat.ui) == "table" and type(chat.ui.roles) == "table" then
+  if type(chat) == 'table' and type(chat.ui) == 'table' and type(chat.ui.roles) == 'table' then
     local user = role_value(chat.ui.roles.user, chat.adapter)
     local llm = role_value(chat.ui.roles.llm, chat.adapter)
     if user or llm then
       return user, llm
     end
   end
-  local ok, config = pcall(require, "codecompanion.config")
-  if not ok or type(config) ~= "table" then
+  local ok, config = pcall(require, 'codecompanion.config')
+  if not ok or type(config) ~= 'table' then
     return nil, nil
   end
   local roles = config.interactions and config.interactions.chat and config.interactions.chat.roles
-  if type(roles) ~= "table" then
+  if type(roles) ~= 'table' then
     return nil, nil
   end
-  return role_value(roles.user, type(chat) == "table" and chat.adapter or nil),
-    role_value(roles.llm, type(chat) == "table" and chat.adapter or nil)
+  return role_value(roles.user, type(chat) == 'table' and chat.adapter or nil), role_value(roles.llm, type(chat) == 'table' and chat.adapter or nil)
 end
 
 ---Whether the installed parser module exposes the API this correction
@@ -191,15 +190,14 @@ end
 ---@param parser table
 ---@return boolean
 local function api_present(parser)
-  if type(parser) ~= "table" then
+  if type(parser) ~= 'table' then
     return false
   end
-  if type(parser.messages) ~= "function" or type(parser.headers) ~= "function" then
+  if type(parser.messages) ~= 'function' or type(parser.headers) ~= 'function' then
     return false
   end
-  local ok_helpers, helpers = pcall(require, "codecompanion.interactions.chat.helpers")
-  if not ok_helpers or type(helpers) ~= "table" or type(helpers.format_role) ~= "function"
-    or type(helpers.strip_context) ~= "function" then
+  local ok_helpers, helpers = pcall(require, 'codecompanion.interactions.chat.helpers')
+  if not ok_helpers or type(helpers) ~= 'table' or type(helpers.format_role) ~= 'function' or type(helpers.strip_context) ~= 'function' then
     return false
   end
   return true
@@ -217,13 +215,13 @@ end
 local function make_fake_chat(lines)
   local user_role = select(1, resolve_roles(nil))
   if not user_role then
-    return nil, "user role is not resolvable"
+    return nil, 'user role is not resolvable'
   end
 
   local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.bo[bufnr].bufhidden = "wipe"
+  vim.bo[bufnr].bufhidden = 'wipe'
   vim.bo[bufnr].swapfile = false
-  local all = { "## " .. user_role, "" }
+  local all = { '## ' .. user_role, '' }
   vim.list_extend(all, lines)
   vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, all)
 
@@ -235,10 +233,10 @@ local function make_fake_chat(lines)
     builder = { state = { current_header_line = 0 } },
   }
 
-  local ok_parser, markdown = pcall(vim.treesitter.get_parser, bufnr, "markdown")
+  local ok_parser, markdown = pcall(vim.treesitter.get_parser, bufnr, 'markdown')
   if not ok_parser or not markdown then
     pcall(vim.api.nvim_buf_delete, bufnr, { force = true })
-    return nil, "markdown Tree-sitter parser unavailable"
+    return nil, 'markdown Tree-sitter parser unavailable'
   end
   fake.parsers.markdown = markdown
 
@@ -274,16 +272,16 @@ end
 ---@param message table|nil
 ---@return boolean
 local function draft_survived(lines, message)
-  if type(message) ~= "table" or type(message.content) ~= "string" then
+  if type(message) ~= 'table' or type(message.content) ~= 'string' then
     return false
   end
   local expected_lines = {}
   for _, line in ipairs(lines) do
-    if line ~= "" then
+    if line ~= '' then
       expected_lines[#expected_lines + 1] = line
     end
   end
-  local expected = table.concat(expected_lines, "\n\n")
+  local expected = table.concat(expected_lines, '\n\n')
   if message.content == expected then
     return true
   end
@@ -317,8 +315,7 @@ local function header_is_role(chat, start_range, role)
   if not target then
     return false
   end
-  if type(chat) ~= "table" or type(chat.bufnr) ~= "number"
-    or type(start_range) ~= "number" or start_range < 1 then
+  if type(chat) ~= 'table' or type(chat.bufnr) ~= 'number' or type(start_range) ~= 'number' or start_range < 1 then
     return false
   end
   if not vim.api.nvim_buf_is_valid(chat.bufnr) then
@@ -327,13 +324,13 @@ local function header_is_role(chat, start_range, role)
   if start_range > vim.api.nvim_buf_line_count(chat.bufnr) then
     return false
   end
-  local heading = vim.api.nvim_buf_get_lines(chat.bufnr, start_range - 1, start_range, false)[1] or ""
-  local text = heading:match("^##%s+(.-)%s*$")
+  local heading = vim.api.nvim_buf_get_lines(chat.bufnr, start_range - 1, start_range, false)[1] or ''
+  local text = heading:match '^##%s+(.-)%s*$'
   if not text then
     return false
   end
-  local ok_helpers, helpers = pcall(require, "codecompanion.interactions.chat.helpers")
-  if ok_helpers and type(helpers) == "table" and type(helpers.format_role) == "function" then
+  local ok_helpers, helpers = pcall(require, 'codecompanion.interactions.chat.helpers')
+  if ok_helpers and type(helpers) == 'table' and type(helpers.format_role) == 'function' then
     return helpers.format_role(text) == target
   end
   return text == target
@@ -360,8 +357,12 @@ end
 ---@param start_range number
 ---@return boolean
 local function header_is_current(chat, start_range)
-  if type(chat) == "table" and type(chat.builder) == "table" and type(chat.builder.state) == "table"
-    and type(chat.builder.state.current_header_line) == "number" then
+  if
+    type(chat) == 'table'
+    and type(chat.builder) == 'table'
+    and type(chat.builder.state) == 'table'
+    and type(chat.builder.state.current_header_line) == 'number'
+  then
     return start_range == chat.builder.state.current_header_line + 1
   end
   return false
@@ -377,15 +378,19 @@ end
 ---@param chat table
 ---@return number|nil
 local function current_header_row(chat)
-  if type(chat) == "table" and type(chat.builder) == "table" and type(chat.builder.state) == "table"
-    and type(chat.builder.state.current_header_line) == "number" then
+  if
+    type(chat) == 'table'
+    and type(chat.builder) == 'table'
+    and type(chat.builder.state) == 'table'
+    and type(chat.builder.state.current_header_line) == 'number'
+  then
     return chat.builder.state.current_header_line + 1
   end
   return nil
 end
 
 local function is_fence_marker(line)
-  return line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
+  return line:match '^%s*(```+)' or line:match '^%s*(~~~+)'
 end
 
 ---Whether `marker` closes the open `fence` run: same character, at
@@ -404,8 +409,7 @@ end
 ---@param row number 1-based
 ---@return boolean
 local function is_unfenced_row(chat, row)
-  if type(chat) ~= "table" or type(chat.bufnr) ~= "number" or type(row) ~= "number"
-    or not vim.api.nvim_buf_is_valid(chat.bufnr) then
+  if type(chat) ~= 'table' or type(chat.bufnr) ~= 'number' or type(row) ~= 'number' or not vim.api.nvim_buf_is_valid(chat.bufnr) then
     return false
   end
   local count = vim.api.nvim_buf_line_count(chat.bufnr)
@@ -442,8 +446,7 @@ end
 ---@param chat table
 ---@return number|nil
 local function last_genuine_user_header(chat)
-  if type(chat) ~= "table" or type(chat.bufnr) ~= "number"
-    or not vim.api.nvim_buf_is_valid(chat.bufnr) then
+  if type(chat) ~= 'table' or type(chat.bufnr) ~= 'number' or not vim.api.nvim_buf_is_valid(chat.bufnr) then
     return nil
   end
   local count = vim.api.nvim_buf_line_count(chat.bufnr)
@@ -463,15 +466,14 @@ end
 ---@param chat table
 ---@return number
 local function submitted_user_message_count(chat)
-  if type(chat) ~= "table" or type(chat.messages) ~= "table" then
+  if type(chat) ~= 'table' or type(chat.messages) ~= 'table' then
     return 0
   end
-  local ok_config, config = pcall(require, "codecompanion.config")
-  local user_role = ok_config and type(config) == "table" and type(config.constants) == "table"
-    and config.constants.USER_ROLE or "user"
+  local ok_config, config = pcall(require, 'codecompanion.config')
+  local user_role = ok_config and type(config) == 'table' and type(config.constants) == 'table' and config.constants.USER_ROLE or 'user'
   local count = 0
   for _, message in ipairs(chat.messages) do
-    if type(message) == "table" and message.role == user_role then
+    if type(message) == 'table' and message.role == user_role then
       count = count + 1
     end
   end
@@ -484,8 +486,7 @@ end
 ---@return number[]
 local function genuine_user_header_rows(chat)
   local rows = {}
-  if type(chat) ~= "table" or type(chat.bufnr) ~= "number"
-    or not vim.api.nvim_buf_is_valid(chat.bufnr) then
+  if type(chat) ~= 'table' or type(chat.bufnr) ~= 'number' or not vim.api.nvim_buf_is_valid(chat.bufnr) then
     return rows
   end
   for row = 1, vim.api.nvim_buf_line_count(chat.bufnr) do
@@ -508,8 +509,10 @@ local function section_lines(chat, header_row, llm_role)
   local count = vim.api.nvim_buf_line_count(chat.bufnr)
   local end_row = count
   for row = header_row + 1, count do
-    if (header_is_user(chat, row) and is_genuine_user_header(chat, row))
-      or (llm_role and header_is_role(chat, row, llm_role) and is_unfenced_row(chat, row)) then
+    if
+      (header_is_user(chat, row) and is_genuine_user_header(chat, row))
+      or (llm_role and header_is_role(chat, row, llm_role) and is_unfenced_row(chat, row))
+    then
       end_row = row - 1
       break
     end
@@ -530,7 +533,7 @@ end
 ---@return boolean
 local function section_has_content(chat, header_row, llm_role)
   for _, line in ipairs(section_lines(chat, header_row, llm_role)) do
-    if vim.trim(line) ~= "" then
+    if vim.trim(line) ~= '' then
       return true
     end
   end
@@ -565,8 +568,7 @@ end
 ---@param chat table
 ---@return number|nil
 local function trailing_user_header(chat)
-  if type(chat) ~= "table" or type(chat.bufnr) ~= "number"
-    or not vim.api.nvim_buf_is_valid(chat.bufnr) then
+  if type(chat) ~= 'table' or type(chat.bufnr) ~= 'number' or not vim.api.nvim_buf_is_valid(chat.bufnr) then
     return nil
   end
   local _, llm_role = resolve_roles(chat)
@@ -624,7 +626,7 @@ end
 ---@return boolean
 local function is_near_current_header(chat, start_range)
   local current = current_header_row(chat)
-  if not current or type(start_range) ~= "number" then
+  if not current or type(start_range) ~= 'number' then
     return false
   end
   return start_range >= current - 2 and start_range < current
@@ -641,8 +643,7 @@ end
 ---@param chat table
 ---@return boolean
 local function last_section_is_empty_user_header(chat)
-  if type(chat) ~= "table" or type(chat.bufnr) ~= "number"
-    or not vim.api.nvim_buf_is_valid(chat.bufnr) then
+  if type(chat) ~= 'table' or type(chat.bufnr) ~= 'number' or not vim.api.nvim_buf_is_valid(chat.bufnr) then
     return false
   end
   local _, llm_role = resolve_roles(chat)
@@ -675,7 +676,7 @@ end
 ---@return boolean
 local function restored_record_stale(chat)
   local current = current_header_row(chat)
-  if not current or type(chat.header_line) ~= "number" then
+  if not current or type(chat.header_line) ~= 'number' then
     return false
   end
   return chat.header_line ~= current
@@ -700,12 +701,12 @@ local function classify_boundary(chat, start_range)
   local current = current_header_row(chat)
   if current then
     if start_range == current then
-      return header_is_user(chat, start_range) and "valid" or "invalid"
+      return header_is_user(chat, start_range) and 'valid' or 'invalid'
     end
     if is_near_current_header(chat, start_range) then
-      return (header_is_user(chat, current) and is_genuine_user_header(chat, current)) and "valid" or "invalid"
+      return (header_is_user(chat, current) and is_genuine_user_header(chat, current)) and 'valid' or 'invalid'
     end
-    return "invalid"
+    return 'invalid'
   end
   -- No builder record: a restored chat. `sessions.load` runs
   -- `Chat.new` (which sets header_line from parser.headers against
@@ -717,9 +718,9 @@ local function classify_boundary(chat, start_range)
   -- stale, and an assistant header is not a draft boundary at all.
   local trailing = trailing_user_header(chat)
   if not trailing or start_range ~= trailing then
-    return "invalid"
+    return 'invalid'
   end
-  return "valid"
+  return 'valid'
 end
 
 ---Recover a restored chat's draft boundary from authoritative
@@ -786,19 +787,17 @@ local function open_restored_input_boundary(chat)
   local ok, prompt = pcall(function()
     return chat.prompt
   end)
-  if not ok or type(prompt) ~= "table" or type(prompt.start_next_message) ~= "function" then
+  if not ok or type(prompt) ~= 'table' or type(prompt.start_next_message) ~= 'function' then
     return false
   end
   -- Force the builder to write a header: render an empty user message
   -- with a forced role header, exactly as
   -- `BufferPrompt:start_next_message` would after an assistant turn.
-  local ok_config, config = pcall(require, "codecompanion.config")
-  if not ok_config or type(config) ~= "table" or type(config.constants) ~= "table" then
+  local ok_config, config = pcall(require, 'codecompanion.config')
+  if not ok_config or type(config) ~= 'table' or type(config.constants) ~= 'table' then
     return false
   end
-  local ok_add = pcall(chat.add_buf_message, chat,
-    { role = config.constants.USER_ROLE, content = "" },
-    { force_role = true })
+  local ok_add = pcall(chat.add_buf_message, chat, { role = config.constants.USER_ROLE, content = '' }, { force_role = true })
   if not ok_add then
     return false
   end
@@ -840,18 +839,18 @@ local function extract_draft(chat, start_range)
   -- `>` line without the `> Context:` header, or without a following
   -- item, is user content.
   local i = 1
-  while i <= #lines and lines[i] == "" do
+  while i <= #lines and lines[i] == '' do
     i = i + 1
   end
-  if i <= #lines and lines[i] == "> Context:" then
+  if i <= #lines and lines[i] == '> Context:' then
     local j = i + 1
-    while j <= #lines and lines[j] == "" do
+    while j <= #lines and lines[j] == '' do
       j = j + 1
     end
-    if j <= #lines and lines[j]:match("^> %- ") then
+    if j <= #lines and lines[j]:match '^> %- ' then
       -- Drop the blockquote run, allowing blank lines between items.
       local k = j
-      while k <= #lines and (lines[k]:match("^> ") or lines[k] == "") do
+      while k <= #lines and (lines[k]:match '^> ' or lines[k] == '') do
         k = k + 1
       end
       local kept = {}
@@ -873,9 +872,9 @@ local function extract_draft(chat, start_range)
   -- it is actually registered on the chat, so unregistered user
   -- blockquotes that merely look like context survive.
   local registered = {}
-  if type(chat.context_items) == "table" then
+  if type(chat.context_items) == 'table' then
     for _, item in ipairs(chat.context_items) do
-      if type(item) == "table" and type(item.id) == "string" then
+      if type(item) == 'table' and type(item.id) == 'string' then
         registered[item.id] = true
       end
     end
@@ -891,7 +890,7 @@ local function extract_draft(chat, start_range)
         fence = nil
       end
       if not fence then
-        local id = line:match("^> %- ([^%s]+)$") or line:match("^> %- (.+)$")
+        local id = line:match '^> %- ([^%s]+)$' or line:match '^> %- (.+)$'
         if id and registered[id] then
           -- Drop the item line; a blank line left behind is handled by
           -- the final trim and by blank-line collapsing below.
@@ -904,8 +903,8 @@ local function extract_draft(chat, start_range)
     lines = kept
   end
 
-  local content = vim.trim(table.concat(lines, "\n"))
-  if content == "" then
+  local content = vim.trim(table.concat(lines, '\n'))
+  if content == '' then
     -- Preserve the upstream contract: an empty draft is `nil`, not an
     -- empty message (tool auto-submits send no user message).
     return nil
@@ -933,7 +932,7 @@ end
 ---@param start_range number
 ---@return { content: string }|nil
 local function corrected_messages(chat, start_range)
-  if classify_boundary(chat, start_range) ~= "valid" then
+  if classify_boundary(chat, start_range) ~= 'valid' then
     -- Invalid or unestablishable boundary: reject rather than falling
     -- back to the original parser.
     return nil
@@ -962,9 +961,7 @@ end
 ---@param chat_module table
 ---@return boolean
 local function submit_api_present(chat_module)
-  return type(chat_module) == "table"
-    and type(chat_module.submit) == "function"
-    and type(chat_module.ready_for_input) == "function"
+  return type(chat_module) == 'table' and type(chat_module.submit) == 'function' and type(chat_module.ready_for_input) == 'function'
 end
 
 ---The installed replacement for `Chat:submit`. It first tries to
@@ -985,10 +982,10 @@ local function guarded_submit(chat, opts)
   if not opts.auto_submit and not opts.regenerate then
     pcall(recover_restored_boundary, chat)
     local ok, classification = pcall(classify_boundary, chat, chat.header_line)
-    if ok and classification ~= "valid" then
+    if ok and classification ~= 'valid' then
       notify_user(
-        "CodeCompanion draft boundary is not the current user header; submission refused. "
-          .. "Start a new message to continue this restored conversation.")
+        'CodeCompanion draft boundary is not the current user header; submission refused. ' .. 'Start a new message to continue this restored conversation.'
+      )
       return
     end
   end
@@ -1015,10 +1012,10 @@ end
 ---never wrapped again.
 ---@return boolean installed, string|nil reason
 local function install_submit_guard()
-  local ok, chat_module = pcall(require, "codecompanion.interactions.chat")
+  local ok, chat_module = pcall(require, 'codecompanion.interactions.chat')
   if not ok or not submit_api_present(chat_module) then
     state.submit_guard_active = false
-    return false, "expected upstream Chat:submit API not present; leaving original submit active"
+    return false, 'expected upstream Chat:submit API not present; leaving original submit active'
   end
   if chat_module.submit == guarded_submit and chat_module.ready_for_input == guarded_ready_for_input then
     state.submit_guard_active = true
@@ -1028,16 +1025,15 @@ local function install_submit_guard()
   state.original_ready_for_input = chat_module.ready_for_input
   chat_module.submit = guarded_submit
   chat_module.ready_for_input = guarded_ready_for_input
-  state.submit_guard_active = chat_module.submit == guarded_submit
-    and chat_module.ready_for_input == guarded_ready_for_input
+  state.submit_guard_active = chat_module.submit == guarded_submit and chat_module.ready_for_input == guarded_ready_for_input
   return state.submit_guard_active, nil
 end
 
 ---Remove the submission-boundary guard, restoring the original
 ---`Chat:submit` and `Chat:ready_for_input`.
 function uninstall_submit_guard()
-  local ok, chat_module = pcall(require, "codecompanion.interactions.chat")
-  if ok and type(chat_module) == "table" then
+  local ok, chat_module = pcall(require, 'codecompanion.interactions.chat')
+  if ok and type(chat_module) == 'table' then
     if state.original_submit and chat_module.submit == guarded_submit then
       chat_module.submit = state.original_submit
     end
@@ -1063,13 +1059,13 @@ local function probe(fn)
     return fn(fake, header_line)
   end)
   if not ok1 then
-    return false, false, "H1 probe error: " .. tostring(err1)
+    return false, false, 'H1 probe error: ' .. tostring(err1)
   end
   local ok2, result2, err2 = probe_call(PROBE.h2, function(fake, header_line)
     return fn(fake, header_line)
   end)
   if not ok2 then
-    return false, false, "H2 probe error: " .. tostring(err2)
+    return false, false, 'H2 probe error: ' .. tostring(err2)
   end
   return draft_survived(PROBE.h1, result1), draft_survived(PROBE.h2, result2)
 end
@@ -1117,8 +1113,8 @@ function M.install()
   -- too), so the probe buffer is cleaned up by the scheduled
   -- callback rather than leaked.
   local probe_buf = vim.api.nvim_create_buf(false, true)
-  local probe_ok, probe_err = pcall(vim.api.nvim_buf_set_lines, probe_buf, 0, -1, false, { "install-probe" })
-  local under_textlock = (not probe_ok) and tostring(probe_err):find("E565", 1, true) ~= nil
+  local probe_ok, probe_err = pcall(vim.api.nvim_buf_set_lines, probe_buf, 0, -1, false, { 'install-probe' })
+  local under_textlock = (not probe_ok) and tostring(probe_err):find('E565', 1, true) ~= nil
   if under_textlock or vim.in_fast_event() then
     state.install_deferred = true
     vim.schedule(function()
@@ -1128,7 +1124,7 @@ function M.install()
       end
       M.install()
     end)
-    return false, "install deferred out of textlock"
+    return false, 'install deferred out of textlock'
   end
   pcall(vim.api.nvim_buf_delete, probe_buf, { force = true })
 
@@ -1139,16 +1135,16 @@ function M.install()
     state.disabled = true
     state.installed = false
     state.active = false
-    set_failure("disabled by vim.g.codecompanion_parser_compat = false")
+    set_failure 'disabled by vim.g.codecompanion_parser_compat = false'
     return false, state.failure
   end
   state.disabled = false
 
-  local ok, parser = pcall(require, "codecompanion.interactions.chat.parser")
-  if not ok or type(parser) ~= "table" then
+  local ok, parser = pcall(require, 'codecompanion.interactions.chat.parser')
+  if not ok or type(parser) ~= 'table' then
     state.installed = false
     state.active = false
-    set_failure("could not load codecompanion.interactions.chat.parser")
+    set_failure 'could not load codecompanion.interactions.chat.parser'
     return false, state.failure
   end
 
@@ -1156,12 +1152,12 @@ function M.install()
   if not state.api_ok then
     state.installed = false
     state.active = false
-    set_failure("expected upstream parser API not present; leaving original parser active")
+    set_failure 'expected upstream parser API not present; leaving original parser active'
     return false, state.failure
   end
 
   -- Idempotency: never nest wrappers.
-  if type(parser.messages) == "function" and parser.messages == installed_wrapper then
+  if type(parser.messages) == 'function' and parser.messages == installed_wrapper then
     if state.submit_guard_active then
       state.installed = true
       state.active = true
@@ -1177,7 +1173,7 @@ function M.install()
       clear_failure()
       return true, nil
     end
-    set_failure("submission guard could not be installed: " .. tostring(guard_reason))
+    set_failure('submission guard could not be installed: ' .. tostring(guard_reason))
     return false, state.failure
   end
 
@@ -1187,7 +1183,7 @@ function M.install()
   if err then
     state.installed = false
     state.active = false
-    set_failure("upstream probe could not run: " .. err)
+    set_failure('upstream probe could not run: ' .. err)
     return false, state.failure
   end
 
@@ -1196,7 +1192,7 @@ function M.install()
     state.installed = false
     state.active = false
     clear_failure()
-    return false, "upstream parser already handles H1 and H2 headings"
+    return false, 'upstream parser already handles H1 and H2 headings'
   end
 
   state.original = parser.messages
@@ -1215,8 +1211,7 @@ function M.install()
     state.original = nil
     state.installed = false
     state.active = false
-    set_failure("corrected parser failed verification"
-      .. (corrected_err and (": " .. corrected_err) or ""))
+    set_failure('corrected parser failed verification' .. (corrected_err and (': ' .. corrected_err) or ''))
     return false, state.failure
   end
 
@@ -1231,7 +1226,7 @@ function M.install()
     state.original = nil
     state.installed = false
     state.active = false
-    set_failure("submission guard could not be installed: " .. tostring(guard_reason))
+    set_failure('submission guard could not be installed: ' .. tostring(guard_reason))
     return false, state.failure
   end
 
@@ -1252,9 +1247,9 @@ function M.disable()
   state.install_deferred = false
   state.disabled = true
   uninstall_submit_guard()
-  local ok, parser = pcall(require, "codecompanion.interactions.chat.parser")
-  if ok and type(parser) == "table" and state.original then
-    if type(parser.messages) == "function" and parser.messages == installed_wrapper then
+  local ok, parser = pcall(require, 'codecompanion.interactions.chat.parser')
+  if ok and type(parser) == 'table' and state.original then
+    if type(parser.messages) == 'function' and parser.messages == installed_wrapper then
       parser.messages = state.original
     end
   end
@@ -1262,7 +1257,7 @@ function M.disable()
   state.installed = false
   state.active = false
   state.original = nil
-  set_failure("disabled by request")
+  set_failure 'disabled by request'
 end
 
 ---Whether the correction is currently active (installed and live).
@@ -1297,8 +1292,8 @@ function M.report()
     install_deferred = state.install_deferred,
     limitations = {
       "A literal '## <user-role>' or '## <llm-role>' heading inside a trusted draft is preserved verbatim; with an authoritative builder boundary the draft is read to the end of the buffer, so such headings cannot be distinguished from genuine headers -- but they are user content and are never cut. A stale header_line is rejected with nil instead of falling back to the original parser.",
-      "Headings inside fenced code blocks are preserved because the draft is read verbatim from the buffer, not from Tree-sitter captures.",
-      "A valid-but-empty draft (current header, no content) passes through to upstream, which intentionally appends a blank_prompt user message when the chat holds history. Only invalid boundaries are refused by the submission guard.",
+      'Headings inside fenced code blocks are preserved because the draft is read verbatim from the buffer, not from Tree-sitter captures.',
+      'A valid-but-empty draft (current header, no content) passes through to upstream, which intentionally appends a blank_prompt user message when the chat holds history. Only invalid boundaries are refused by the submission guard.',
       "A restored chat without builder state accepts only a uniquely establishable trailing draft: the single content-bearing user section after the last genuine unfenced '## <llm-role>' header, whose own section contains no further unfenced role-like heading. A draft containing unfenced role-like headings splits into multiple candidate sections and is ambiguous, so ordinary submissions are refused with a notice rather than silently submitting a truncated or merged draft.",
     },
   }
@@ -1306,10 +1301,10 @@ end
 
 ---Define the `CodeCompanionParserCheck` user command. Idempotent.
 function M.define_command()
-  vim.api.nvim_create_user_command("CodeCompanionParserCheck", function()
+  vim.api.nvim_create_user_command('CodeCompanionParserCheck', function()
     vim.print(M.report())
   end, {
-    desc = "Report CodeCompanion parser compatibility correction status",
+    desc = 'Report CodeCompanion parser compatibility correction status',
     force = true,
   })
 end

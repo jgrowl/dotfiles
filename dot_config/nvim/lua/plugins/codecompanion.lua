@@ -147,7 +147,7 @@ return {
     -- this config from a key mapping, so the buffer-mutating probes
     -- cannot raise E565; the installation completes on the main event
     -- loop before the first submission.
-    local parser_compat = require('config.codecompanion_parser')
+    local parser_compat = require 'config.codecompanion_parser'
 
     parser_compat.install()
     parser_compat.define_command()
