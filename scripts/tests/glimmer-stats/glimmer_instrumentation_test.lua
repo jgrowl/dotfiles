@@ -409,7 +409,8 @@ do
   test(report:find('(25%)', 1, true) ~= nil, 'report shows cached percent')
   test(report:find('uncached=750', 1, true) ~= nil, 'report shows uncached')
   test(report:find('generated=42', 1, true) ~= nil and report:find('duration=1000.0', 1, true) ~= nil, 'report shows generated and duration')
-  test(report:find('tokens/sec=42', 1, true) ~= nil, 'report shows tokens/sec')
+  test(report:find('end_to_end_tok/s=42', 1, true) ~= nil, 'report shows end-to-end tokens/sec')
+  test(report:find('prompt_processing=-ms (- tok/s) generation=-ms (- tok/s)', 1, true) ~= nil, 'report shows unmeasured phase split as -')
   test(report:find('finish=stop', 1, true) ~= nil and report:find('chunks=4/4', 1, true) ~= nil, 'report shows finish and chunks')
   test(report:find('tool_call_deltas=no', 1, true) ~= nil, 'report shows tool_call_deltas')
   test(report:find('prompt=0', 1, true) ~= nil and report:find('cached=0', 1, true) ~= nil and report:find('generated=0', 1, true) ~= nil, 'report distinguishes measured zero')
@@ -420,6 +421,81 @@ do
   test(zero_cached:find('uncached=0', 1, true) ~= nil, 'report keeps uncached for measured-zero rows')
   test(report:find('duration=-', 1, true) ~= nil, 'report shows unavailable duration as -')
   test(inst.format_report(99999):find('No request statistics recorded', 1, true) ~= nil, 'empty report handled')
+  -- Totals: sums of measured values only, partial sums marked, growth first->last.
+  test(report:find('Totals: requests=2 tool_call_requests=0 generated_total=42 uncached_total=750 duration_total_ms=1000 (1/2) prompt_processing_total_ms=- generation_total_ms=- prompt_growth=1000->0', 1, true) ~= nil,
+    'report totals generated, uncached, partial duration and prompt growth')
+  test(not report:find('older dropped', 1, true), 'no eviction note while all records are retained')
+  stats.clear(203)
+  for i = 1, stats.MAX_PER_CHAT + 3 do
+    stats.record(203, { request_id = 'ev-' .. i, prompt_tokens = 100 + i, cached_prompt_tokens = 100, generated_tokens = 1,
+      tool_call_deltas = i % 2 == 0, duration_ms = 10 })
+  end
+  local evicted = inst.format_report(203)
+  local n = stats.MAX_PER_CHAT
+  local even = 0
+  for i = 4, n + 3 do
+    if i % 2 == 0 then even = even + 1 end
+  end
+  test(evicted:find(string.format('Totals: requests=%d (plus 3 older dropped; totals cover retained only) tool_call_requests=%d generated_total=%d', n, even, n), 1, true) ~= nil,
+    'report totals note evicted records: ' .. evicted:match('Totals:[^\n]*'))
+  test(evicted:find('prompt_growth=104->' .. (100 + n + 3), 1, true) ~= nil, 'prompt growth spans retained records')
+  stats.clear(203)
+  -- Tool line: totals, repeats and per-tool counts ordered by frequency.
+  stats.record_tool(202, 'read_numbered', true, 'a')
+  stats.record_tool(202, 'run_command', false, 'b')
+  stats.record_tool(202, 'run_command', false, 'b')
+  stats.record_tool(202, 'read_numbered', true, 'c')
+  stats.record_tool(202, 'code_nav', true, 'd')
+  local with_tools = inst.format_report(202)
+  stats.record_tool_output(202, 'read_numbered', 2048)
+  stats.record_tool_output(202, 'read_numbered', 1024)
+  with_tools = inst.format_report(202)
+  test(with_tools:find('Tools: calls=5 failed=2 repeated_identical=1 repeated_after_failure=1 output=3.0 KB | read_numbered=2 [3.0 KB, max 2.0 KB] run_command=2(2 failed) code_nav=1', 1, true) ~= nil,
+    'report shows tool tallies: ' .. tostring(with_tools:match('Tools:[^\n]*')))
+  stats.clear(202)
+  -- Phase split from the first streamed output: role-only and
+  -- usage-only chunks do not count as output.
+  do
+    stats.clear(205)
+    now_value = 2000.0
+    local calls = {}
+    local wrapped = inst.wrap_send(fake_send(calls), { stats = stats, now = clock, decode = decode })
+    wrapped({}, { bufnr = 205, id = 'ps-1' })
+    local o = calls[1].opts
+    now_value = 2001.0
+    o.on_chunk(chunk({ choices = { { delta = { role = 'assistant' } } } }), { id = 'ps-1' })
+    now_value = 2004.0
+    o.on_chunk(sse_content('first'), { id = 'ps-1' })
+    now_value = 2005.0
+    o.on_chunk(sse_content('second'), { id = 'ps-1' })
+    now_value = 2006.0
+    o.on_chunk(sse_usage(10000, 2000, 101), { id = 'ps-1' })
+    o.on_done(nil, { id = 'ps-1' })
+    local r = stats.recent(205)[1]
+    test(r.prefill_ms == 4000, 'prompt processing ends at the first output chunk, not the role chunk (got ' .. tostring(r.prefill_ms) .. ')')
+    test(r.prefill_tokens_per_second == 2000, 'prompt processing rate uses uncached tokens (got ' .. tostring(r.prefill_tokens_per_second) .. ')')
+    test(r.generation_ms == 2000 and r.generation_tokens_per_second == 50, 'generation rate excludes the first token (got ' .. tostring(r.generation_tokens_per_second) .. ')')
+    test(math.abs(r.tokens_per_second - 101 / 6) < 1e-9, 'end-to-end rate unchanged')
+    local rep = inst.format_report(205)
+    test(rep:find('prompt_processing=4000.0ms (2000.0 tok/s) generation=2000.0ms (50.0 tok/s)', 1, true) ~= nil, 'report shows phase split')
+    test(rep:find('prompt_processing_total_ms=4000 generation_total_ms=2000', 1, true) ~= nil, 'totals include phase split')
+    stats.clear(205)
+    stats.clear(206)
+    now_value = 3000.0
+    calls = {}
+    wrapped = inst.wrap_send(fake_send(calls), { stats = stats, now = clock, decode = decode })
+    wrapped({}, { bufnr = 206, id = 'ps-2' })
+    now_value = 3002.0
+    calls[1].opts.on_chunk(chunk({ choices = { { delta = { tool_calls = { { index = 0, id = 't', ['function'] = { name = 'x', arguments = '' } } } } } } }), { id = 'ps-2' })
+    now_value = 3003.0
+    calls[1].opts.on_done(nil, { id = 'ps-2' })
+    test(stats.recent(206)[1].prefill_ms == 2000, 'a tool-call delta counts as first output')
+    stats.clear(206)
+  end
+  stats.record_tool(204, 'grep_numbered', true, 'x')
+  test(inst.format_report(204):find('No request statistics recorded for this chat.\nTools: calls=1', 1, true) ~= nil, 'tool tallies shown without request records')
+  test(inst.format_tools(nil) == nil, 'no tool line without tallies')
+  stats.clear(204)
 end
 
 -- 14. request_handler: statistics collection failure cannot interrupt the request.

@@ -62,18 +62,26 @@ end
 
 -- 1. Retention limit
 run('retention-limit', function()
-  eq('MAX_PER_CHAT is 10', 10, stats.MAX_PER_CHAT)
+  eq('MAX_PER_CHAT is 50', 50, stats.MAX_PER_CHAT)
   local chat = 'retention'
-  for i = 1, 12 do
+  for i = 1, 51 do
     stats.record(chat, { request_id = 'req-' .. i, status = 'success', generated_tokens = i })
   end
+  eq('retention: nothing dropped below the limit', 1, stats.dropped(chat))
+  stats.record(chat, { request_id = 'req-52', status = 'success', generated_tokens = 52 })
   local recs = stats.recent(chat)
-  eq('retention: 12 records keep 10', 10, #recs)
+  eq('retention: 52 records keep 50', 50, #recs)
   eq('retention: oldest dropped (first is req-3)', 'req-3', recs[1].request_id)
-  eq('retention: newest kept (last is req-12)', 'req-12', recs[#recs].request_id)
+  eq('retention: newest kept (last is req-52)', 'req-52', recs[#recs].request_id)
+  eq('retention: evictions counted', 2, stats.dropped(chat))
+  stats.record(chat, { request_id = 'req-52', generated_tokens = 99 })
+  eq('retention: merging a retained id evicts nothing', 2, stats.dropped(chat))
   local limited = stats.recent(chat, 2)
   eq('recent limit 2 returns 2', 2, #limited)
-  eq('recent limit 2 first is req-11', 'req-11', limited[1].request_id)
+  eq('recent limit 2 first is req-51', 'req-51', limited[1].request_id)
+  eq('clear removes retained records', 50, stats.clear(chat))
+  eq('clear resets the eviction count', 0, stats.dropped(chat))
+  eq('unknown chat has no evictions', 0, stats.dropped('never-seen'))
 end)
 
 -- 2. Independent chats
@@ -326,6 +334,72 @@ run('now-and-summary', function()
   ok('summary totals prompt=300', contains(s, 'prompt=300'), s)
   ok('summary totals generated=30', contains(s, 'generated=30'), s)
   ok('summary totals duration=3000', contains(s, 'duration=3000'), s)
+end)
+
+-- Prompt-processing / generation split
+run('phase-split', function()
+  local r = stats.record('phase', { request_id = 'p1', started_at = 10, first_token_at = 13, ended_at = 15,
+    prompt_tokens = 9000, cached_prompt_tokens = 3000, generated_tokens = 41 })
+  eq('prefill ms', 3000, r.prefill_ms)
+  eq('prefill tok/s over uncached tokens', 2000, r.prefill_tokens_per_second)
+  eq('generation ms', 2000, r.generation_ms)
+  eq('generation tok/s excludes first token', 20, r.generation_tokens_per_second)
+  local bad = stats.record('phase', { request_id = 'p2', started_at = 10, first_token_at = 9, ended_at = 8, generated_tokens = 5 })
+  is_nil('first output before start: no prefill', bad.prefill_ms)
+  is_nil('end before first output: no generation', bad.generation_ms)
+  local one = stats.record('phase', { request_id = 'p3', started_at = 0, first_token_at = 1, ended_at = 2, generated_tokens = 1 })
+  is_nil('single token: no generation rate', one.generation_tokens_per_second)
+  local nofirst = stats.record('phase', { request_id = 'p4', started_at = 0, ended_at = 2, generated_tokens = 10 })
+  is_nil('no first output: no split', nofirst.prefill_ms)
+  eq('no first output: end-to-end rate still derived', 5, nofirst.tokens_per_second)
+  stats.clear('phase')
+end)
+
+-- Tool-call tallies
+run('tool-tallies', function()
+  local chat = 'tools'
+  is_nil('no tallies before any call', stats.tool_summary(chat))
+  ok('record ok', stats.record_tool(chat, 'read_numbered', true, 'fp-a'))
+  stats.record_tool(chat, 'read_numbered', true, 'fp-a')
+  stats.record_tool(chat, 'run_command', false, 'fp-b')
+  stats.record_tool(chat, 'run_command', false, 'fp-b')
+  stats.record_tool(chat, 'run_command', true, 'fp-b')
+  stats.record_tool(chat, 'grep_numbered', true, nil)
+  local t = stats.tool_summary(chat)
+  eq('total calls', 6, t.total)
+  eq('failed calls', 2, t.errors)
+  eq('identical repeats', 3, t.repeated)
+  eq('repeats after a failed identical call', 2, t.repeated_after_error)
+  eq('per-tool calls', 3, t.by_name.run_command.calls)
+  eq('per-tool failures', 2, t.by_name.run_command.errors)
+  eq('no fingerprint still counted', 1, t.by_name.grep_numbered.calls)
+  t.by_name.run_command.calls = 99
+  eq('summary is a copy', 3, stats.tool_summary(chat).by_name.run_command.calls)
+  ok('invalid chat rejected', not stats.record_tool({}, 'x', true))
+  ok('missing name rejected', not stats.record_tool(chat, nil, true))
+  eq('rejected calls not counted', 6, stats.tool_summary(chat).total)
+  for i = 1, 70 do
+    stats.record_tool('many-names', 'tool' .. i, true)
+  end
+  local m = stats.tool_summary('many-names')
+  local distinct = 0
+  for _ in pairs(m.by_name) do distinct = distinct + 1 end
+  ok('tool names bounded', distinct <= 65 and m.by_name.other ~= nil and m.total == 70, distinct)
+  ok('output size recorded', stats.record_tool_output(chat, 'read_numbered', 1200))
+  stats.record_tool_output(chat, 'read_numbered', 300)
+  stats.record_tool_output(chat, 'project_map', 13000)
+  ok('invalid size rejected', not stats.record_tool_output(chat, 'x', -1) and not stats.record_tool_output(chat, 'x', 'big'))
+  local o = stats.tool_summary(chat)
+  eq('chat output bytes', 14500, o.output_bytes)
+  eq('per-tool output bytes', 1500, o.by_name.read_numbered.output_bytes)
+  eq('per-tool max output', 1200, o.by_name.read_numbered.max_output_bytes)
+  eq('per-tool output count', 2, o.by_name.read_numbered.outputs)
+  eq('output before any finished call creates the entry', 0, o.by_name.project_map.calls)
+  eq('output does not count as a call', 6, o.total)
+  stats.clear(chat)
+  is_nil('clear drops tallies', stats.tool_summary(chat))
+  local blob = vim.inspect(stats.tool_summary('many-names'))
+  ok('no fingerprint values exposed', not blob:find('fp%-'))
 end)
 
 print(('ASSERTIONS: %d PASSED: %d FAILED: %d'):format(checks, passed, failed))

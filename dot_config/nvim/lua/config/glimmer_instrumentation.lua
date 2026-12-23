@@ -217,6 +217,31 @@ local function has_tool_calls(decoded)
   return false
 end
 
+---True when a streamed payload carries generated output: content,
+---reasoning content, or a tool-call delta. Role-only and usage-only
+---chunks do not count.
+local function has_output(decoded)
+  if type(decoded) ~= 'table' or type(decoded.choices) ~= 'table' then
+    return false
+  end
+
+  for _, choice in ipairs(decoded.choices) do
+    local delta = type(choice) == 'table' and choice.delta
+
+    if type(delta) == 'table' then
+      if (type(delta.content) == 'string' and delta.content ~= '') or (type(delta.reasoning_content) == 'string' and delta.reasoning_content ~= '') then
+        return true
+      end
+
+      if type(delta.tool_calls) == 'table' and #delta.tool_calls > 0 then
+        return true
+      end
+    end
+  end
+
+  return false
+end
+
 ---Merge the usage fields, finish reason, and tool-call flag from one
 ---decoded payload into `entry`. Metadata only; nothing else survives.
 local function apply_metadata(decoded, entry)
@@ -395,6 +420,11 @@ local function observe(state, data, meta)
         state.decoded_chunks = state.decoded_chunks + 1
         entry.decoded_chunks = state.decoded_chunks
         apply_metadata(decoded, entry)
+
+        if not state.first_token_at and not state.terminal and has_output(decoded) then
+          state.first_token_at = safe_now(state)
+          entry.first_token_at = state.first_token_at
+        end
       end
     end
   elseif type(data) == 'table' then
@@ -439,6 +469,10 @@ local function finalize(state, status, data)
 
   if state.started_at then
     entry.started_at = state.started_at
+  end
+
+  if state.first_token_at then
+    entry.first_token_at = state.first_token_at
   end
 
   if state.request_id then
@@ -768,9 +802,10 @@ function M.format_report(chat)
   end
 
   local records = stats.recent(chat)
+  local tools_line = type(stats.tool_summary) == 'function' and M.format_tools(stats.tool_summary(chat)) or nil
 
   if #records == 0 then
-    return 'No request statistics recorded for this chat.'
+    return 'No request statistics recorded for this chat.' .. (tools_line and '\n' .. tools_line or '')
   end
 
   local function num(value, format)
@@ -791,7 +826,7 @@ function M.format_report(chat)
     end
 
     lines[#lines + 1] = string.format(
-      '#%d id=%s status=%s prompt=%s cached=%s (%s%%) uncached=%s generated=%s duration=%sms tokens/sec=%s finish=%s chunks=%s/%s tool_call_deltas=%s',
+      '#%d id=%s status=%s prompt=%s cached=%s (%s%%) uncached=%s generated=%s duration=%sms prompt_processing=%sms (%s tok/s) generation=%sms (%s tok/s) end_to_end_tok/s=%s finish=%s chunks=%s/%s tool_call_deltas=%s',
       i,
       record.request_id or '-',
       record.status or '-',
@@ -801,6 +836,10 @@ function M.format_report(chat)
       uncached,
       num(record.generated_tokens, '%d'),
       num(record.duration_ms, '%.1f'),
+      num(record.prefill_ms, '%.1f'),
+      num(record.prefill_tokens_per_second, '%.1f'),
+      num(record.generation_ms, '%.1f'),
+      num(record.generation_tokens_per_second, '%.1f'),
       num(record.tokens_per_second),
       record.finish_reason or '-',
       num(record.streaming_chunks, '%d'),
@@ -809,7 +848,134 @@ function M.format_report(chat)
     )
   end
 
+  lines[#lines + 1] = M.format_totals(records, type(stats.dropped) == 'function' and stats.dropped(chat) or 0)
+
+  if tools_line then
+    lines[#lines + 1] = tools_line
+  end
+
   return table.concat(lines, '\n')
+end
+
+---One-line tool-call summary: totals, identical repeats (and repeats of
+---a call whose previous identical attempt failed), then per-tool counts
+---by frequency. Returns nil when no tool calls were recorded.
+---@param summary table|nil As returned by stats.tool_summary
+---@return string|nil
+function M.format_tools(summary)
+  if type(summary) ~= 'table' or ((summary.total or 0) == 0 and (summary.output_bytes or 0) == 0) then
+    return nil
+  end
+
+  local function kb(bytes)
+    return string.format('%.1f KB', (bytes or 0) / 1024)
+  end
+
+  local names = {}
+
+  for name, entry in pairs(summary.by_name or {}) do
+    names[#names + 1] = {
+      name = name,
+      calls = entry.calls or 0,
+      errors = entry.errors or 0,
+      outputs = entry.outputs or 0,
+      output_bytes = entry.output_bytes or 0,
+      max_output_bytes = entry.max_output_bytes or 0,
+    }
+  end
+
+  table.sort(names, function(a, b)
+    if a.calls ~= b.calls then
+      return a.calls > b.calls
+    end
+
+    return a.name < b.name
+  end)
+
+  local parts = {}
+
+  for _, n in ipairs(names) do
+    local part = n.name .. '=' .. n.calls .. (n.errors > 0 and ('(' .. n.errors .. ' failed)') or '')
+
+    if n.outputs > 0 then
+      part = part .. ' [' .. kb(n.output_bytes) .. ', max ' .. kb(n.max_output_bytes) .. ']'
+    end
+
+    parts[#parts + 1] = part
+  end
+
+  return string.format(
+    'Tools: calls=%d failed=%d repeated_identical=%d repeated_after_failure=%d output=%s | %s',
+    summary.total or 0,
+    summary.errors or 0,
+    summary.repeated or 0,
+    summary.repeated_after_error or 0,
+    kb(summary.output_bytes),
+    table.concat(parts, ' ')
+  )
+end
+
+---Task-level totals over retained records. A sum includes only records
+---where the value was measured; "(k/n)" marks sums with missing values.
+---Older records evicted by the retention limit are reported, because
+---the totals then no longer cover the whole chat.
+---@param records table[] Records oldest first, as from stats.recent
+---@param dropped number Records evicted before these
+---@return string
+function M.format_totals(records, dropped)
+  local function total(field)
+    local sum, measured = 0, 0
+
+    for _, record in ipairs(records) do
+      local value = type(field) == 'function' and field(record) or record[field]
+
+      if type(value) == 'number' then
+        sum = sum + value
+        measured = measured + 1
+      end
+    end
+
+    if measured == 0 then
+      return '-'
+    end
+
+    local text = sum == math.floor(sum) and string.format('%d', sum) or string.format('%.1f', sum)
+
+    return measured < #records and string.format('%s (%d/%d)', text, measured, #records) or text
+  end
+
+  local tool_requests = 0
+
+  for _, record in ipairs(records) do
+    if record.tool_call_deltas then
+      tool_requests = tool_requests + 1
+    end
+  end
+
+  local first, last = records[1].prompt_tokens, records[#records].prompt_tokens
+
+  local growth = '-'
+
+  if type(first) == 'number' and type(last) == 'number' then
+    growth = string.format('%d->%d', first, last)
+  end
+
+  return string.format(
+    'Totals: requests=%d%s tool_call_requests=%d generated_total=%s uncached_total=%s duration_total_ms=%s prompt_processing_total_ms=%s generation_total_ms=%s prompt_growth=%s',
+    #records,
+    dropped > 0 and string.format(' (plus %d older dropped; totals cover retained only)', dropped) or '',
+    tool_requests,
+    total 'generated_tokens',
+    total(function(record)
+      if type(record.prompt_tokens) == 'number' and type(record.cached_prompt_tokens) == 'number' then
+        return record.prompt_tokens - record.cached_prompt_tokens
+      end
+    end),
+    total 'duration_ms',
+    total 'prefill_ms',
+    total 'generation_ms',
+    growth
+  )
 end
 
 return M

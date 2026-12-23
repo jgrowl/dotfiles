@@ -40,12 +40,14 @@
 --   print(stats.summary(chat_id))
 --
 -- At most MAX_PER_CHAT completed requests are kept per chat; older
--- entries are dropped first.
+-- entries are dropped first and counted, so totals over the retained
+-- records can say when they no longer cover the whole chat.
 
 local M = {}
 
----Maximum completed requests retained per chat.
-M.MAX_PER_CHAT = 10
+---Maximum completed requests retained per chat. Large enough to hold a
+---complete multi-step tool investigation; each record is a few numbers.
+M.MAX_PER_CHAT = 50
 
 -- Upper bounds for free-form identifier/status strings, so a value
 -- accidentally passed as an id cannot become a stored blob.
@@ -126,6 +128,10 @@ local function derive(record)
   record.duration_ms = nil
   record.tokens_per_second = nil
   record.cached_percent = nil
+  record.prefill_ms = nil
+  record.prefill_tokens_per_second = nil
+  record.generation_ms = nil
+  record.generation_tokens_per_second = nil
 
   if record.duration_ms_explicit ~= nil then
     record.duration_ms = record.duration_ms_explicit
@@ -139,6 +145,29 @@ local function derive(record)
 
   if record.prompt_tokens and record.prompt_tokens > 0 and record.cached_prompt_tokens then
     record.cached_percent = 100 * record.cached_prompt_tokens / record.prompt_tokens
+  end
+
+  -- With the arrival time of the first generated output, split the
+  -- request into prompt processing (start to first output) and
+  -- generation (first output to end). tokens_per_second above spans
+  -- both, so it understates generation speed on long prompts.
+  local first = record.first_token_at
+
+  if first and record.started_at and first >= record.started_at then
+    record.prefill_ms = (first - record.started_at) * 1000
+
+    if record.prefill_ms > 0 and record.prompt_tokens and record.cached_prompt_tokens and record.prompt_tokens >= record.cached_prompt_tokens then
+      record.prefill_tokens_per_second = (record.prompt_tokens - record.cached_prompt_tokens) / (record.prefill_ms / 1000)
+    end
+  end
+
+  if first and record.ended_at and record.ended_at >= first then
+    record.generation_ms = (record.ended_at - first) * 1000
+
+    -- The first token was already produced at `first`.
+    if record.generation_ms > 0 and record.generated_tokens and record.generated_tokens > 1 then
+      record.generation_tokens_per_second = (record.generated_tokens - 1) / (record.generation_ms / 1000)
+    end
   end
 end
 
@@ -198,6 +227,11 @@ local function apply(entry, record)
     record.ended_at = value
   end
 
+  value = finite_number(entry.first_token_at)
+  if value ~= nil then
+    record.first_token_at = value
+  end
+
   value = duration_ms(entry.duration_ms)
   if value ~= nil then
     record.duration_ms_explicit = value
@@ -229,6 +263,9 @@ end
 -- ---------------------------------------------------------------------
 
 local by_chat = {}
+
+-- Chat key -> number of records evicted by the retention limit.
+local dropped_by_chat = {}
 
 local function valid_chat(chat)
   return type(chat) == 'string' or type(chat) == 'number'
@@ -275,6 +312,7 @@ function M.record(chat, entry)
 
   while #list > M.MAX_PER_CHAT do
     table.remove(list, 1)
+    dropped_by_chat[chat] = (dropped_by_chat[chat] or 0) + 1
   end
 
   return copy(record)
@@ -308,10 +346,172 @@ function M.recent(chat, limit)
   return out
 end
 
+-- ---------------------------------------------------------------------
+-- Tool-call tallies: chat key -> counts per tool name, plus repeats of
+-- an identical call. Callers pass an opaque fingerprint of the tool name
+-- and arguments (for example a SHA-256 digest); arguments and outputs
+-- are never passed here.
+-- ---------------------------------------------------------------------
+
+local MAX_TOOL_NAMES = 64
+local MAX_FINGERPRINTS = 1000
+
+local tools_by_chat = {}
+
+---Record one finished tool call.
+---@param chat string|number
+---@param name string Tool name
+---@param ok boolean Whether CodeCompanion reported success
+---@param fingerprint? string Opaque digest identifying identical calls
+---@return boolean recorded
+-- Tallies and the per-tool entry for a chat, created on first use.
+-- Names beyond MAX_TOOL_NAMES share an 'other' entry.
+local function tool_entry(chat, name)
+  name = bounded_string(name, MAX_TEXT_BYTES)
+
+  if not valid_chat(chat) or not name then
+    return nil
+  end
+
+  local t = tools_by_chat[chat]
+
+  if not t then
+    t = { total = 0, errors = 0, repeated = 0, repeated_after_error = 0, output_bytes = 0, names = 0, by_name = {}, seen = {}, seen_count = 0 }
+    tools_by_chat[chat] = t
+  end
+
+  local entry = t.by_name[name]
+
+  if not entry then
+    if t.names >= MAX_TOOL_NAMES then
+      name = 'other'
+      entry = t.by_name.other
+    end
+
+    if not entry then
+      entry = { calls = 0, errors = 0, outputs = 0, output_bytes = 0, max_output_bytes = 0 }
+      t.by_name[name] = entry
+      t.names = t.names + 1
+    end
+  end
+
+  return t, entry
+end
+
+function M.record_tool(chat, name, ok, fingerprint)
+  local t, entry = tool_entry(chat, name)
+
+  if not t then
+    return false
+  end
+
+  t.total = t.total + 1
+  entry.calls = entry.calls + 1
+
+  if ok ~= true then
+    t.errors = t.errors + 1
+    entry.errors = entry.errors + 1
+  end
+
+  fingerprint = bounded_string(fingerprint, MAX_ID_BYTES)
+
+  if fingerprint then
+    local previous = t.seen[fingerprint]
+
+    if previous ~= nil then
+      t.repeated = t.repeated + 1
+
+      if previous == false then
+        t.repeated_after_error = t.repeated_after_error + 1
+      end
+    end
+
+    if previous ~= nil or t.seen_count < MAX_FINGERPRINTS then
+      if previous == nil then
+        t.seen_count = t.seen_count + 1
+      end
+
+      t.seen[fingerprint] = ok == true
+    end
+  end
+
+  return true
+end
+
+---Record the size of one tool output added to the chat history. Only the
+---byte count is passed; the output itself never reaches this module.
+---@param chat string|number
+---@param name string Tool name
+---@param bytes number Output size in bytes
+---@return boolean recorded
+function M.record_tool_output(chat, name, bytes)
+  bytes = nonneg_int(bytes)
+
+  if not bytes then
+    return false
+  end
+
+  local t, entry = tool_entry(chat, name)
+
+  if not t then
+    return false
+  end
+
+  t.output_bytes = t.output_bytes + bytes
+  entry.outputs = entry.outputs + 1
+  entry.output_bytes = entry.output_bytes + bytes
+  entry.max_output_bytes = math.max(entry.max_output_bytes, bytes)
+
+  return true
+end
+
+---Tool-call tallies for a chat (a copy), or nil when none were recorded.
+---@param chat string|number
+---@return table|nil { total, errors, repeated, repeated_after_error, output_bytes, by_name = { [name] = { calls, errors, outputs, output_bytes, max_output_bytes } } }
+function M.tool_summary(chat)
+  local t = valid_chat(chat) and tools_by_chat[chat] or nil
+
+  if not t then
+    return nil
+  end
+
+  local by_name = {}
+
+  for name, entry in pairs(t.by_name) do
+    by_name[name] = {
+      calls = entry.calls,
+      errors = entry.errors,
+      outputs = entry.outputs,
+      output_bytes = entry.output_bytes,
+      max_output_bytes = entry.max_output_bytes,
+    }
+  end
+
+  return {
+    total = t.total,
+    errors = t.errors,
+    repeated = t.repeated,
+    repeated_after_error = t.repeated_after_error,
+    output_bytes = t.output_bytes,
+    by_name = by_name,
+  }
+end
+
+---How many of a chat's records the retention limit has evicted.
+---@param chat string|number
+---@return number
+function M.dropped(chat)
+  return valid_chat(chat) and dropped_by_chat[chat] or 0
+end
+
 ---Drop all recorded statistics for a chat.
 ---@param chat string|number
 ---@return number How many records were removed
 function M.clear(chat)
+  if valid_chat(chat) then
+    tools_by_chat[chat] = nil
+  end
+
   if not valid_chat(chat) or not by_chat[chat] then
     return 0
   end
@@ -319,6 +519,7 @@ function M.clear(chat)
   local removed = #by_chat[chat]
 
   by_chat[chat] = nil
+  dropped_by_chat[chat] = nil
 
   return removed
 end
