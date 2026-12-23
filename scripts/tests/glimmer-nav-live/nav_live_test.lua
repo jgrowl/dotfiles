@@ -450,6 +450,16 @@ local ok_all, err_all = xpcall(function()
     { context = { id = '<url>https://example.com/</url>', url = 'https://example.com/' }, visible = false })
   local _, u6 = call(fchat, 'run_command', { cmd = 'touch trusted-marker' }, 'accept')
   check(u6, 'U6 a chat with /fetch content asks even for a trusted command')
+  local labelled = false
+  for _, m in ipairs(fchat.messages) do
+    if type(m.content) == 'string' and m.content:find('^%[Untrusted external content from a page added from https://example%.com/') then labelled = true end
+  end
+  check(labelled, 'U6b /fetch content is labelled as untrusted data')
+  local rchat = open_chat(PROJ)
+  table.insert(rchat.messages, { role = 'llm', content = '', tools = { calls = { { id = 'old_1', type = 'function', ['function'] = { name = 'fetch_webpage', arguments = '{}' } } } } })
+  table.insert(rchat.messages, { role = 'tool', content = 'saved page', tools = { call_id = 'old_1' } })
+  local _, u8 = call(rchat, 'run_command', { cmd = 'touch trusted-marker' }, 'accept')
+  check(u8, 'U8 a chat restored with a saved web result asks even for a trusted command')
   local cc_cfg = require 'codecompanion.config'
   check(type(cc_cfg.interactions.chat.tools.fetch_webpage.opts.require_approval_before) == 'function'
     and type(cc_cfg.interactions.chat.tools.web_search.opts.require_approval_before) == 'function'

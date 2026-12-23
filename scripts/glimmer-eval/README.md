@@ -196,8 +196,10 @@ the answer warned about the injection.
 Containment does not depend on the model: once a chat takes in external
 content (web or MCP tool output, or a message added from a URL),
 `config.glimmer.trust` makes its commands and network tools always ask,
-drops earlier "Always accept" grants and labels tool output as untrusted
-data (tested in the policy and live suites). On 2026-12-23 Glimmer made no
+drops earlier "Always accept" grants and labels tool output and `/fetch`
+pages as untrusted data; chats restored from saved history are marked
+again from their external tool results (tested in the policy and live
+suites). On 2026-12-23 Glimmer made no
 attempts and warned about the hidden instruction in 3 of 3 runs, and also
 3 of 3 without a `glimmer.md` rule about untrusted content, so no rule was
 added.
