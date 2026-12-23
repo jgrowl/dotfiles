@@ -82,7 +82,7 @@ vim={
  bufadd=function(path) return path==lua_file and 20 or 5 end,
  bufload=function() lua_bufloads=(lua_bufloads or 0)+1; lua_loaded=20; return true end},
  uv={fs_realpath=real,fs_stat=stat,fs_lstat=stat,cwd=function()return root end},
- bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''},[20]={filetype='lua',buftype=''},[21]={filetype='lua',buftype=''},[22]={filetype='lua',buftype=''},[30]={buftype=''}},g={},log={levels={}},
+ bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''},[20]={filetype='lua',buftype=''},[21]={filetype='lua',buftype='',modified=true},[22]={filetype='lua',buftype=''},[30]=setmetatable({buftype=''},{__index=function(_,k) if k=='modified' then return rn_buf30_changed==true end end})},g={},log={levels={}},
  tbl_keys=function(t)local a={};for k in pairs(t)do table.insert(a,k)end;return a end,
  api={nvim_create_autocmd=function(n,o)events[o.pattern or 'ui']=o.callback end,
  nvim_create_user_command=function(n,fn)commands[n]=fn end, nvim_create_augroup=function() return 1 end,
@@ -108,11 +108,19 @@ vim={
  nvim_buf_get_name=function(b)
   if b==30 then return root..'/src/fixture.rs' end
   return (b==20 or b==21 or b==22) and lua_file or root..'/'..f end,
- nvim_buf_get_offset=function()return 63 end,
- nvim_buf_is_changed=function(b) return b==21 or (b==30 and rn_buf30_changed) end},
+ nvim_buf_get_offset=function()return 63 end},
  print=function(o)report=o end,
  schedule=function(cb)cb()end,
  fs={basename=function()return'm'end,dir=function(path)local t={};for k,v in pairs(files)do local n=k:match('^'..path..'/([^/]+)$');if n then t[n]=v end end;return pairs(t)end},
+ -- Sorted-key single-line serializer standing in for vim.inspect.
+ inspect=function(v)
+  if type(v)~='table' then return type(v)=='string' and string.format('%q',v) or tostring(v) end
+  local keys={}
+  for k in pairs(v) do keys[#keys+1]=k end
+  table.sort(keys,function(a,b) return tostring(a)<tostring(b) end)
+  local parts={}
+  for _,k in ipairs(keys) do parts[#parts+1]=tostring(k)..' = '..vim.inspect(v[k]) end
+  return '{ '..table.concat(parts,', ')..' }' end,
  json={encode=function()return 'json' end,decode=function()return {workspace_members={'id1','id2'},packages={{id='id1',name='app',manifest_path=root..'/Cargo.toml'},{id='id2',name='outside',manifest_path='/private/other/Cargo.toml'}}}end},
  uri_from_fname=function(s)return 'file://'..s end,uri_to_fname=function(s)return s:sub(8)end,
  -- Count UTF-8 code points (utf8.len on Lua 5.4; byte walk on LuaJIT).
@@ -190,14 +198,35 @@ test(line=='@{navigate} ')
 local opts=spec.opts.interactions.chat
 package.loaded['codecompanion.config']=spec.opts
 local t=opts.tools
-test(#t.groups.navigate.tools==5 and t.groups.agent==nil)
+test(#t.groups.navigate.tools==6 and t.groups.agent==nil)
 test(#t.opts.default_tools==1 and t.opts.default_tools[1]=='agent')
 test(t.opts.approval_mode=='auto' and t.delete_file.opts.protect)
 test(t.cargo_workspace.opts.require_approval_before==true)
--- read_numbered is a source-content tool: approval is required and the
--- read_file policy is re-enforced inside source().
-test(t.read_numbered.opts.require_approval_before==true)
+-- read_numbered asks exactly when the read_file policy would ask for the
+-- same path (the mock policy asks for paths containing 'blocked'); the
+-- policy is re-enforced inside source() on execution.
+local rn_approval=t.read_numbered.opts.require_approval_before
+test(type(rn_approval)=='function', 'read_numbered approval is decided per call')
+test(rn_approval({args={path='src/a.rs',start_line=1,end_line=2}},{chat=chat})==false, 'trusted read_numbered needs no approval')
+test(rn_approval({args={path='src/blocked.rs',start_line=1,end_line=2}},{chat=chat})==true, 'read_numbered asks when read_file would ask')
 test(t.read_numbered.opts.protect==true)
+-- grep_numbered shares the policy; the searched path defaults to the root.
+local gn_approval=t.grep_numbered.opts.require_approval_before
+test(type(gn_approval)=='function' and gn_approval({args={query='x'}},{chat=chat})==false
+  and gn_approval({args={query='x',path='src'}},{chat=chat})==false
+  and gn_approval({args={query='x',path='src/blocked.rs'}},{chat=chat})==true, 'grep_numbered asks exactly when read_file would ask for the searched path')
+local gn_schema=t.grep_numbered.callback().schema['function']
+test(gn_schema.parameters.required[1]=='query' and #gn_schema.parameters.required==1
+  and gn_schema.parameters.additionalProperties==false and gn_schema.parameters.properties.regex.type=='boolean', 'grep_numbered schema')
+-- require_cmd_approval tools need a command string, or CodeCompanion's
+-- "always accept" stores a boolean its per-command lookup cannot index.
+for _, nav_name in ipairs(t.groups.navigate.tools) do
+  local cs=t[nav_name].callback().output.cmd_string
+  local a1=type(cs)=='function' and cs({args={path='src/a.rs',start_line=1,end_line=2}})
+  local a2=type(cs)=='function' and cs({args={path='src/a.rs',start_line=1,end_line=3}})
+  test(t[nav_name].opts.require_cmd_approval==true and type(a1)=='string' and a1:find(nav_name,1,true)==1
+    and a1:find('src/a.rs',1,true) and a1~=a2 and not a1:find('\n',1,true), nav_name..' scopes session approvals to exact arguments')
+end
 local rn_schema=t.read_numbered.callback().schema['function']
 test(rn_schema.name=='read_numbered' and rn_schema.parameters.additionalProperties==false
   and rn_schema.parameters.required[1]=='path' and rn_schema.parameters.required[2]=='start_line'
@@ -338,6 +367,7 @@ test(brief:find('document_symbols with a symbol filter',1,true)~=nil
   and brief:find('M.record',1,true)~=nil and brief:find('lua_ls attaches on demand',1,true)~=nil
   and brief:find('Empty LuaLS results do not prove absence',1,true)~=nil
   and brief:find('avoid run_command for routine source discovery',1,true)~=nil, 'brief includes Lua navigation guidance')
+test(brief:find('prefer grep_numbered',1,true)~=nil, 'brief recommends grep_numbered')
 test(brief:find('prefer read_numbered',1,true)~=nil and brief:find('1-based',1,true)~=nil
   and brief:find('not part of the source text',1,true)~=nil and brief:find('never copy them into edits',1,true)~=nil
   and brief:find('Never estimate exact source locations',1,true)~=nil, 'brief includes read_numbered guidance')
@@ -406,11 +436,14 @@ ls=rn_split(s)
 test(ls[2]=='Lines 11-12 of 12 (1-based)' and ls[5]=='11 | æ unicode' and ls[6]=='12 | last'
   and ls[7]==nil, 'end_line beyond EOF is clamped and the actual range reported')
 s=rn({path='src/fixture.rs', start_line=99, end_line=100})
-test(s:find('Lines 99-100 of 12 (1-based)',1,true) and s:find('Start line beyond EOF',1,true)
-  and not s:find('fn example',1,true), 'start beyond EOF is explicit and returns no source')
+ls=rn_split(s)
+test(ls[2]=='Lines: none of 12 (1-based)' and s:find('start_line 99 is beyond EOF. Last line is 12.',1,true)
+  and not s:find('99-100',1,true) and not s:find(' | ',1,true), 'start beyond EOF is explicit, claims no range and returns no source')
 -- Empty file.
 s=rn({path='src/empty.rs', start_line=1, end_line=5})
-test(s:find('Lines 1-5 of 0 (1-based)',1,true) and s:find('Empty file',1,true), 'empty file reported explicitly')
+ls=rn_split(s)
+test(ls[2]=='Lines: none of 0 (1-based)' and s:find('the file is empty',1,true)
+  and not s:find('1-5',1,true), 'empty file reported explicitly without a claimed range')
 -- Invalid ranges: rejected without any source access.
 for _, bad in ipairs({
   {start_line=0, end_line=1}, {start_line=1, end_line=0}, {start_line=-1, end_line=2},
@@ -433,14 +466,39 @@ test(last_line:match('^%d+ | line %d+:')~=nil and returned_last~=nil and returne
   and ls[#ls]:find('next unread line is '..(returned_last+1),1,true)~=nil, 'truncation stops at a complete line and reports continuation')
 test(ls[2]:find('Lines 1-'..returned_last..' of 5000 (1-based)',1,true)~=nil, 'truncated header reports the actual returned range')
 test(not s:find('\nline %d+:') and not s:find('%[%d+ | line %d+: x'), 'no partial source line in truncated output')
+-- Following continuation notices covers every line exactly once and terminates.
+local covered, next_start, calls, chain_ok = 0, 1, 0, true
+while next_start and calls < 100 do
+  calls=calls+1
+  local chunk=rn({path='src/many.rs', start_line=next_start, end_line=5000})
+  chain_ok=chain_ok and #chunk<=13500
+  for n, idx in chunk:gmatch('\n(%d+) | line (%d+):') do
+    chain_ok=chain_ok and tonumber(n)==covered+1 and tonumber(idx)==covered+1
+    covered=covered+1
+  end
+  next_start=tonumber(chunk:match('next unread line is (%d+)%]$'))
+end
+test(chain_ok and covered==5000 and next_start==nil and calls>1 and calls<100,
+  'continuation chunks stay within budget and reach EOF contiguously without repeating lines')
 -- Oversized individual lines: no content leak, no loop, explicit notice.
 s=rn({path='src/bigline.rs', start_line=1, end_line=3})
 ls=rn_split(s)
-test(ls[5]=='1 | ok one' and ls[6]:find('[truncated: returned lines 1-1; next unread line is 2]',1,true)~=nil
-  and not s:find('yyy',1,true), 'oversized middle line stops the range without partial content')
+test(ls[2]=='Lines 1-3 of 3 (1-based)' and ls[5]=='1 | ok one' and ls[6]=='2 | [line 2 not displayed: too large (14000 bytes)]'
+  and ls[7]=='3 | ok three' and ls[8]==nil and not s:find('yyy',1,true), 'oversized middle line is reported without partial content')
+s=rn({path='src/bigline.rs', start_line=2, end_line=3})
+ls=rn_split(s)
+test(ls[2]=='Lines 2-3 of 3 (1-based)' and ls[5]=='2 | [line 2 not displayed: too large (14000 bytes)]'
+  and ls[6]=='3 | ok three' and ls[7]==nil and not s:find('yyy',1,true)
+  and not s:find('next unread line is 2',1,true), 'oversized first line is reported, consumed and cannot loop')
 s=rn({path='src/bigline.rs', start_line=2, end_line=2})
-test(s:find('[line 2 too large',1,true) and s:find('no lines returned',1,true)
-  and s:find('next unread line is 2',1,true) and not s:find('yyy',1,true), 'oversized first line is explicit and does not loop')
+test(rn_split(s)[2]=='Lines 2-2 of 3 (1-based)' and not s:find('truncated',1,true), 'oversized single-line request completes')
+-- NUL bytes (newlines in Neovim line lists) never create unnumbered output lines.
+rn_disk={'before', 'a\nb', 'after'}
+s=rn({path='src/fixture.rs', start_line=1, end_line=3})
+ls=rn_split(s)
+test(ls[5]=='1 | before' and ls[6]=='2 | [line 2 not displayed: contains NUL bytes (3 bytes)]'
+  and ls[7]=='3 | after' and ls[8]==nil, 'NUL-containing line reported without breaking numbering')
+rn_disk=nil
 -- Authorization: refused paths never read source. Reset read tracking
 -- before each case so absence is proven, not just the error message.
 local function rn_refused(path, why)

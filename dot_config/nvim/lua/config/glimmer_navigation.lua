@@ -256,7 +256,7 @@ local function origin_of(doc)
     return 'disk file'
   end
 
-  return vim.api.nvim_buf_is_changed(doc.buf) and 'modified Neovim buffer' or 'Neovim buffer'
+  return vim.bo[doc.buf].modified and 'modified Neovim buffer' or 'Neovim buffer'
 end
 
 -----------------------------------------------------------------------
@@ -292,17 +292,20 @@ local function read_numbered(ctx, args)
   end
 
   local total = #doc.rows
+  local origin = origin_of(doc)
 
-  if total == 0 then
-    return 'Source: ' .. doc.rel .. '\nLines ' .. start .. '-' .. stop .. ' of 0 (1-based)\nOrigin: ' .. origin_of(doc) .. '\n\nNo lines. Empty file.'
-  end
+  -- Requests that return no lines must not report a line range.
+  if total == 0 or start > total then
+    local reason = 'start_line ' .. start .. ' is beyond EOF. Last line is ' .. total .. '.'
 
-  if start > total then
-    return 'Source: ' .. doc.rel .. '\nLines ' .. start .. '-' .. stop .. ' of ' .. total .. ' (1-based)\nOrigin: ' .. origin_of(doc) .. '\n\nStart line beyond EOF. Last line is ' .. total .. '.'
+    if total == 0 then
+      reason = 'the file is empty.'
+    end
+
+    return 'Source: ' .. doc.rel .. '\nLines: none of ' .. total .. ' (1-based)\nOrigin: ' .. origin .. '\n\nNo lines returned: ' .. reason
   end
 
   local last = math.min(stop, total)
-  local origin = origin_of(doc)
 
   -- Build the header and line body within the navigation output
   -- budget, counting as we go so oversized ranges are never
@@ -319,58 +322,257 @@ local function read_numbered(ctx, args)
     used = used + #line + 1
   end
 
-  local returned_last = start - 1
-  local truncated = false
-
   -- Reserve space for the continuation notice before emitting any
   -- line, so the notice itself is never cut by execute()'s shorten().
-  local notice_template = '[truncated: returned lines ' .. start .. '-' .. tostring(last) .. '; next unread line is ' .. tostring(last + 1) .. ']'
-  local reserve = #notice_template + 1
+  -- The reserved template is at least as long as the actual notice.
+  local notice_template = '[truncated: returned lines ' .. start .. '-' .. last .. '; next unread line is ' .. (last + 1) .. ']'
+  local budget = NAV_OUTPUT_LIMIT - used - #notice_template - 1
 
-  local i = start
-  while i <= last do
+  local body_used = 0
+  local returned_last = start - 1
+
+  for i = start, last do
     local prefix = i .. ' | '
     local body = doc.rows[i]
+    local text
 
-    if #prefix + #body + 1 > NAV_OUTPUT_LIMIT - used - reserve then
-      -- A line that would exceed the budget is not partially shown.
-      -- If it is the first line, report its size instead of content
-      -- so the failure is explicit; later lines simply stop here.
-      if returned_last == start - 1 then
-        local notice_line = prefix .. '[line ' .. i .. ' too large to display (' .. #body .. ' bytes)]'
+    -- Source lines are never shown partially. A line that could not
+    -- fit even as the only line of this response is replaced by an
+    -- explicit notice and counted as returned, so every call makes
+    -- progress and continuation cannot repeat the same line. Neovim
+    -- represents NUL bytes as newlines in line lists; emitting them
+    -- would create unnumbered output lines.
+    if body:find('\n', 1, true) then
+      text = prefix .. '[line ' .. i .. ' not displayed: contains NUL bytes (' .. #body .. ' bytes)]'
+    elseif #prefix + #body + 1 > budget then
+      text = prefix .. '[line ' .. i .. ' not displayed: too large (' .. #body .. ' bytes)]'
+    else
+      text = prefix .. body
+    end
 
-        if #notice_line + 1 <= NAV_OUTPUT_LIMIT - used - reserve then
-          out[#out + 1] = notice_line
-        end
-      end
-
-      truncated = true
+    if body_used + #text + 1 > budget then
       break
     end
 
-    out[#out + 1] = prefix .. body
-    used = used + #prefix + #body + 1
+    out[#out + 1] = text
+    body_used = body_used + #text + 1
     returned_last = i
-    i = i + 1
   end
 
+  -- The first line always fits (as source or notice), so at least one
+  -- line is returned. The header reports the actual returned range.
   if returned_last < last then
-    truncated = true
-  end
-
-  -- The header reports the actual returned range, not the request.
-  if truncated and returned_last >= start then
     out[2] = 'Lines ' .. start .. '-' .. returned_last .. ' of ' .. total .. ' (1-based)'
+    out[#out + 1] = '[truncated: returned lines ' .. start .. '-' .. returned_last .. '; next unread line is ' .. (returned_last + 1) .. ']'
   end
 
-  if truncated then
-    local next_line = returned_last + 1
+  return table.concat(out, '\n')
+end
 
-    if returned_last < start then
-      out[#out + 1] = '[truncated: no lines returned; next unread line is ' .. next_line .. ']'
-    else
-      out[#out + 1] = '[truncated: returned lines ' .. start .. '-' .. returned_last .. '; next unread line is ' .. next_line .. ']'
+-----------------------------------------------------------------------
+-- Numbered text search
+-----------------------------------------------------------------------
+
+-- ripgrep stops after this many matches per file; output also stops at
+-- the navigation budget. Displayed match lines are cut, with an explicit
+-- marker, at SEARCH_LINE_BYTES.
+local SEARCH_PER_FILE = 20
+local SEARCH_LINE_BYTES = 400
+
+local function buffer_modified(path)
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_name(b) == path then
+      return vim.bo[b].modified
     end
+  end
+
+  return false
+end
+
+-- Cut at a UTF-8 boundary and say so; never present a partial line silently.
+local function search_line(text)
+  if #text <= SEARCH_LINE_BYTES then
+    return text
+  end
+
+  local stop = SEARCH_LINE_BYTES + 1
+
+  while stop > 1 and text:byte(stop) >= 128 and text:byte(stop) < 192 do
+    stop = stop - 1
+  end
+
+  return text:sub(1, stop - 1) .. ' [... line cut at ' .. (stop - 1) .. ' of ' .. #text .. ' bytes; use read_numbered]'
+end
+
+-- Search project text with ripgrep and return matching lines with
+-- 1-based numbers. Text is shown only for files that ctx.file() allows,
+-- the same check read_numbered applies; matches in other files are
+-- counted, never shown. ripgrep defaults apply: ignored, hidden and
+-- binary files are not searched and links are not followed.
+local function grep_numbered(ctx, args)
+  local query = args.query
+
+  if type(query) ~= 'string' or query == '' or #query > 500 or query:find '[\r\n]' then
+    return 'Invalid query. Supply a non-empty single-line query of at most 500 bytes.'
+  end
+
+  local rel = args.path == nil and '.' or args.path
+  local target = local_path(ctx.root, rel, 'directory') or ctx.file(rel)
+
+  if not target then
+    return 'Path refused. Use a project-relative directory or an allowed file.'
+  end
+
+  if vim.fn.executable 'rg' ~= 1 then
+    return 'Search unavailable: ripgrep (rg) is not installed.'
+  end
+
+  local cmd = { 'rg', '--json', '--no-config', '--sort', 'path', '--max-count', tostring(SEARCH_PER_FILE), '--max-filesize', '2M' }
+
+  if args.regex ~= true then
+    cmd[#cmd + 1] = '--fixed-strings'
+  end
+
+  if args.ignore_case == true then
+    cmd[#cmd + 1] = '--ignore-case'
+  end
+
+  vim.list_extend(cmd, { '--regexp', query, '--', target })
+
+  local r = vim.system(cmd, { cwd = ctx.root, text = true }):wait(10000)
+
+  if r.signal and r.signal ~= 0 then
+    return 'Search timed out or was interrupted. Narrow the path or query.'
+  end
+
+  -- Exit 1 means no match; exit 2 means an error, possibly with partial
+  -- results, so it is reported unless matches were found.
+  local files, order = {}, {}
+  local total, shown_possible, withheld, withheld_files = 0, 0, 0, 0
+
+  for line in (r.stdout or ''):gmatch '[^\n]+' do
+    if line:find('{"type":"match"', 1, true) == 1 then
+      local ok, event = pcall(vim.json.decode, line)
+      local data = ok and type(event) == 'table' and event.data
+
+      if type(data) == 'table' and type(data.path) == 'table' and type(data.path.text) == 'string' and type(data.line_number) == 'number' then
+        local abs = data.path.text
+        local file = files[abs]
+
+        if not file then
+          local file_rel = relative(ctx.root, abs)
+
+          file = {
+            rel = file_rel,
+            allowed = file_rel ~= nil and ctx.file(file_rel) ~= nil,
+            matches = {},
+          }
+
+          files[abs] = file
+
+          if file.allowed then
+            order[#order + 1] = abs
+          else
+            withheld_files = withheld_files + 1
+          end
+        end
+
+        total = total + 1
+
+        if file.allowed then
+          local lines = type(data.lines) == 'table' and data.lines or {}
+          local text = type(lines.text) == 'string' and lines.text:gsub('\r?\n$', '') or nil
+
+          file.matches[#file.matches + 1] = {
+            n = data.line_number,
+            text = text and search_line(text) or '[line not displayed: not valid UTF-8]',
+          }
+
+          shown_possible = shown_possible + 1
+        else
+          withheld = withheld + 1
+        end
+      end
+    end
+  end
+
+  if total == 0 then
+    if r.code == 1 then
+      return 'No matches for ' .. vim.inspect(query) .. ' in ' .. rel .. '. ripgrep skips ignored, hidden and binary files; no match does not prove absence.'
+    end
+
+    local err = (r.stderr or ''):match '[^\n]+' or ('exit ' .. tostring(r.code))
+
+    return 'Search failed: ' .. shorten(err, 300)
+  end
+
+  -- Body within budget, complete match lines only, grouped by file.
+  local reserve = 700
+  local body, used, shown, capped = {}, 0, 0, false
+
+  for _, abs in ipairs(order) do
+    local file = files[abs]
+    local heading = file.rel
+
+    if buffer_modified(abs) then
+      heading = heading .. '  (disk contents; the Neovim buffer has unsaved changes)'
+    end
+
+    if #file.matches >= SEARCH_PER_FILE then
+      capped = true
+    end
+
+    if used + #heading + 2 > NAV_OUTPUT_LIMIT - reserve then
+      break
+    end
+
+    body[#body + 1] = (#body > 0 and '\n' or '') .. heading
+    used = used + #heading + 2
+
+    local complete = true
+
+    for _, m in ipairs(file.matches) do
+      local entry = m.n .. ' | ' .. m.text
+
+      if used + #entry + 1 > NAV_OUTPUT_LIMIT - reserve then
+        complete = false
+        break
+      end
+
+      body[#body + 1] = entry
+      used = used + #entry + 1
+      shown = shown + 1
+    end
+
+    if not complete then
+      break
+    end
+  end
+
+  local out = {
+    'Search: ' .. (args.regex == true and 'regex ' or 'text ') .. vim.inspect(query) .. (args.ignore_case == true and ' (ignore case)' or '') .. ' in ' .. rel,
+    'Matches: ' .. shown .. ' shown of ' .. total .. ' (1-based line numbers; disk contents; ignored, hidden and binary files not searched)',
+    '',
+  }
+
+  if #body > 0 then
+    out[#out + 1] = table.concat(body, '\n')
+  end
+
+  if shown < shown_possible then
+    out[#out + 1] = '[truncated: ' .. (shown_possible - shown) .. ' further readable matches not shown; narrow the query or path]'
+  end
+
+  if capped then
+    out[#out + 1] = '[some files reached the ' .. SEARCH_PER_FILE .. '-match per-file limit; later matches in them are not counted]'
+  end
+
+  if withheld > 0 then
+    out[#out + 1] = '[' .. withheld .. ' matches in ' .. withheld_files .. ' files not readable through navigation were omitted]'
+  end
+
+  if r.code == 2 then
+    out[#out + 1] = '[ripgrep reported errors for some files; results may be incomplete]'
   end
 
   return table.concat(out, '\n')
@@ -1432,6 +1634,38 @@ local definitions = {
     },
   },
 
+  grep_numbered = {
+    description = 'Search project text with ripgrep and return each matching line with its 1-based line number, grouped by file, in one call. Fixed-string by default; set regex for a Rust-syntax regular expression. Shows text only from files navigation may read; other matches are counted, not shown. Ignored, hidden and binary files are not searched, so no match does not prove absence. Reads disk contents and flags files with unsaved Neovim changes. Output is limited; narrow query or path when truncated.',
+
+    run = grep_numbered,
+
+    properties = {
+      query = {
+        type = 'string',
+        description = 'Text to find, single line. Treated literally unless regex is true.',
+      },
+
+      path = {
+        type = 'string',
+        description = 'Project-relative directory or file to search, default ".". No absolute paths, dot components or links.',
+      },
+
+      regex = {
+        type = 'boolean',
+        description = 'Treat query as a ripgrep (Rust syntax) regular expression. Default false.',
+      },
+
+      ignore_case = {
+        type = 'boolean',
+        description = 'Case-insensitive search. Default false.',
+      },
+    },
+
+    required = {
+      'query',
+    },
+  },
+
   cargo_workspace = {
     description = 'Ask to run cargo metadata --frozen --no-deps --format-version 1 for this project Cargo.toml. Return actual member names and manifest paths.',
 
@@ -1452,6 +1686,7 @@ local nav_names = {
   'rust_structure',
   'code_nav',
   'read_numbered',
+  'grep_numbered',
   'cargo_workspace',
 }
 
@@ -1588,10 +1823,27 @@ local function definition(name)
 
   local approval = name == 'cargo_workspace'
 
-  if name == 'read_numbered' then
-    -- Source content uses the same read_file approval as every other
-    -- navigation read (enforced again inside source()/ctx.file()).
-    approval = true
+  if name == 'read_numbered' or name == 'grep_numbered' then
+    -- Ask exactly when read_file would ask for the same path (for
+    -- grep_numbered, the searched path, default the project root): the
+    -- Glimmer read_file policy auto-allows contained, non-sensitive
+    -- workspace files and asks otherwise (always for other adapters).
+    -- Approval never widens access: execution re-applies that policy
+    -- through ctx.file() plus the stricter navigation path checks, so
+    -- an approved but non-auto-allowed path is still refused.
+    approval = function(tool, tools)
+      local path = tool and tool.args and tool.args.path
+
+      if path == nil and name == 'grep_numbered' then
+        path = '.'
+      end
+
+      return require('config.glimmer_tools').approval_hook('read_file', true)({
+        args = {
+          filepath = type(path) == 'string' and path or '',
+        },
+      }, tools)
+    end
   end
 
   if name == 'code_nav' then
@@ -1677,6 +1929,15 @@ local function definition(name)
           success = deliver,
           error = deliver,
 
+          -- These tools set require_cmd_approval, so CodeCompanion records
+          -- "always accept" per command string. Without a command string
+          -- it records a tool-wide boolean that its own per-command lookup
+          -- then indexes, failing every later call of the tool in that
+          -- chat. Scope session approvals to the exact arguments.
+          cmd_string = function(self)
+            return name .. ' ' .. vim.inspect(self.args or {}, { newline = ' ', indent = '' })
+          end,
+
           prompt = function(self)
             if name == 'cargo_workspace' then
               return 'Run cargo metadata --frozen --no-deps --format-version 1 --manifest-path '
@@ -1684,9 +1945,20 @@ local function definition(name)
                 .. ' in this trusted project?'
             end
 
+            if name == 'grep_numbered' then
+              local a = self.args or {}
+
+              return 'Allow grep_numbered for ' .. vim.inspect(a.query) .. ' in ' .. vim.inspect(a.path or '.') .. '?'
+            end
+
             if name == 'read_numbered' then
-              return 'Allow read_numbered for ' .. vim.inspect((self.args or {}).path)
-                .. ' lines ' .. vim.inspect((self.args or {}).start_line) .. '-' .. vim.inspect((self.args or {}).end_line) .. '?'
+              return 'Allow read_numbered for '
+                .. vim.inspect((self.args or {}).path)
+                .. ' lines '
+                .. vim.inspect((self.args or {}).start_line)
+                .. '-'
+                .. vim.inspect((self.args or {}).end_line)
+                .. '?'
             end
 
             return 'Allow ' .. name .. ' for ' .. vim.inspect(self.args or {}) .. '?'
@@ -1727,6 +1999,8 @@ function M.brief()
     'When the navigate tools are attached, use project_map for layout, rust_structure for Rust items and bodies, and code_nav for semantic resolution.',
 
     'For targeted source inspection and exact source citations, prefer read_numbered: it returns deterministic 1-based line numbers for a requested inclusive range. Code navigation provides semantic locations; read_numbered provides the exact source text at those lines. Number prefixes are presentation metadata only and are not part of the source text; never copy them into edits. When exact unnumbered source is needed for editing, obtain it separately and account for unsaved buffer differences. Never estimate exact source locations when direct numbered evidence is unavailable.',
+
+    'To find text, prefer grep_numbered: it returns matching lines with 1-based numbers in one call, so a separate read is needed only for surrounding context. Use grep_search only when you need locations in files navigation cannot read.',
 
     'Use relative paths. Navigation lines are 1-based. Start with outlines, then inspect specific symbols. Distinguish trait defaults from concrete implementations.',
 
