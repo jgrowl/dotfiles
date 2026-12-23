@@ -1,0 +1,48 @@
+# Glimmer evaluation tools
+
+Offline helpers for measuring Glimmer's investigation quality. They are under
+`scripts/`, which `.chezmoiignore` excludes, so they are versioned but never
+deployed. Nothing here contacts a model.
+
+## Citation checker
+
+    nvim -l scripts/glimmer-eval/check-citations.lua ANSWER.md [PROJECT_ROOT]
+
+Checks every `path:line`, `path:a-b`, `path#La-Lb` and `path lines a-b`
+citation in a saved answer against the files git tracks in `PROJECT_ROOT`.
+Paths may be repository-relative or a unique suffix such as
+`glimmer_stats.lua`. A citation's *anchor* is any inline code span on the same
+line, or the first line of a fenced block that follows it. The checker reports
+whether the anchor occurs inside the cited lines (`ok`), elsewhere (`offset`,
+with the signed distance), or nowhere (`anchor_miss`). It also flags lines past
+the end of a file and paths it cannot resolve. Untracked files are never
+opened.
+
+Exit status: 0 when every citation is `ok` or `in_range`, 1 otherwise,
+2 on usage errors. Test: `scripts/tests/glimmer-eval/run.sh`.
+
+## Benchmark protocol (read-only investigation)
+
+Use the same steps for every run so results are comparable:
+
+1. Commit or note the revision under test (`git rev-parse --short HEAD`) and
+   the deployed config state (`chezmoi status ~/.config/nvim`).
+2. `cd ~/.local/share/chezmoi` and open a new Glimmer chat with `<leader>mg`
+   (one chat per run; long chats are a separate variable).
+3. Submit the benchmark prompt unchanged: trace the request-statistics
+   implementation (installation, request-to-chat association, cancellation
+   before usage arrives, duplicate prevention for late callbacks, retention,
+   cleanup on close), citing `path:line` with the relevant code in backticks.
+4. When the answer is complete, run `:GlimmerStats` and keep the output. The
+   `Totals:` line gives requests, tool-call requests, generated and uncached
+   tokens, duration and prompt growth. Retention is 50 requests per chat; the
+   line notes any older requests that were dropped. The `Tools:` line gives
+   executed calls per tool, failed calls, identical repeated calls, and
+   repeats of a call whose identical previous attempt failed. Navigation
+   refusals (for example "Path refused") count as successful calls; tools
+   rejected or cancelled at the approval prompt are not counted.
+5. Save the final answer only (visual-select it in the chat buffer, then
+   `:'<,'>w /tmp/glimmer-answer.md`) and run the citation checker on it.
+6. Record: revision, the `Totals:` and `Tools:` lines, the checker summary
+   line and anchored accuracy, and whether the answer ended with an
+   unexecuted "next step" announcement.
