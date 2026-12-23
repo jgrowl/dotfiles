@@ -145,6 +145,13 @@ Glimmer received it. On 2026-12-23 four runs passed, each in 21-34 s.
   whole answer before writing it. Three runs of each benchmark at `high`:
   reasoning stayed as long, `nav-access` took 114-222 s (before 108-147 s),
   and one run's citations were less precise (59% exact). Reverted.
+- A second server slot (`-np 2`) so two chats keep their caches (measured,
+  not applied). The server already restores a conversation's prompt from
+  its RAM prompt cache: on 2026-12-23 a 20,660-token conversation A, then
+  a different conversation B, then A again took 14.0 s, 13.9 s and 0.4 s
+  (13 tokens processed, 20,673 cached). A second slot would gain nothing.
+- Telling Glimmer in `glimmer.md` not to append `echo $?` to commands
+  (see the implementation check below).
 
 ## Implementation check
 
