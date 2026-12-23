@@ -281,4 +281,10 @@ test(report.language=='lua' and report.client=='lua_ls' and report.checks.lua_ls
  and report.checks.rust_items==nil, 'Lua check is language-aware')
 lua_init=nil; lua_all=nil; lua_loaded=nil
 test(nav_module.brief():find('use project_map',1,true)~=nil, 'brief still generates navigation guidance')
+-- brief() carries the permanent Lua investigation guidance (LUA-GUIDANCE-829417).
+local brief=nav_module.brief()
+test(brief:find('document_symbols with a symbol filter',1,true)~=nil
+  and brief:find('M.record',1,true)~=nil and brief:find('lua_ls attaches on demand',1,true)~=nil
+  and brief:find('Empty LuaLS results do not prove absence',1,true)~=nil
+  and brief:find('avoid run_command for routine source discovery',1,true)~=nil, 'brief includes Lua navigation guidance')
 print(count..' assertions passed with mocked Neovim, LSP, Cargo, Tree-sitter, policy and v19 tool callbacks.')
