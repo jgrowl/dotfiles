@@ -43,7 +43,13 @@ Use the same steps for every run so results are comparable:
    rejected or cancelled at the approval prompt are not counted.
 5. Save the final answer only (visual-select it in the chat buffer, then
    `:'<,'>w /tmp/glimmer-answer.md`) and run the citation checker on it.
-6. Grade the facts against `benchmarks/stats-trace.answers.md`.
+6. Grade the facts against `benchmarks/stats-trace.answers.md`. The
+   repository `.ignore` hides answer guides from ripgrep, so Glimmer's search
+   tools cannot find them while it investigates this repository. Runs made
+   before that rule existed (before commit `Hide benchmark answer guides...`)
+   may have seen the guide: in one, Glimmer mentioned "the benchmark answer
+   key". Their line citations are unaffected, as the guide has no line
+   numbers.
 7. Record: revision, the `Totals:` and `Tools:` lines, the checker summary
    line and anchored accuracy, the per-question grades, and whether the
    answer ended with an unexecuted "next step" announcement.

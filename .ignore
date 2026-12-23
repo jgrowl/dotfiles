@@ -1,0 +1,6 @@
+# ripgrep ignore rules for this repository (not deployed by chezmoi).
+#
+# Glimmer benchmarks investigate this repository, so their answer guides
+# must not be found by the model's search tools (grep_search and
+# grep_numbered both use ripgrep). Grade answers against them manually.
+scripts/glimmer-eval/benchmarks/*.answers.md
