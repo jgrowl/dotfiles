@@ -15,7 +15,7 @@ local line=''
 local events,commands={},{}
 local real=function(p) if files[p] or p=='/home/jon' then return p end end
 local stat=function(p) if files[p] then return {type=files[p],size=12} end end
-local method, reply, args, report
+local method, reply, args, report, request_calls
 local uri='file:///work/m/src/a.rs'
 local range={start={line=0,character=3}}
 local function node(kind,first,last,name,children)
@@ -26,6 +26,8 @@ end
 local word=node('function_item',0,0,'word')
 local tree=node('source_file',0,1,nil,{word,node('function_item',1,1,'words')})
 vim={
+ NIL={},
+ wait=function()return false end,
  fn={expand=function(s) return s=='~' and '/home/jon' or s end,getcwd=function()return wd end,readfile=function()return row end},
  uv={fs_realpath=real,fs_stat=stat,fs_lstat=stat,cwd=function()return root end},
  bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''}},g={},log={levels={}},
@@ -53,14 +55,22 @@ vim={
 function cli:supports_method()return true end
 function cli:request_sync(m,p)
  method,args=m,p
- if m=='textDocument/prepareCallHierarchy' then return{result={{uri=uri,name='word'}}} end
+ request_calls=(request_calls or 0)+1
+ if m=='textDocument/prepareCallHierarchy' then return{result={{uri=uri,range=range,selectionRange=range,name='word'}}} end
  if reply=='timeout' then return nil end
+ if reply=='cancelled' then return {err={code=-32802}} end
+ if reply=='userdata' then return {result=io.stdout} end
  return {result=reply}
 end
 local delivered
 -- Mirrors Chat:add_tool_output(tool, opts) in the installed plugin; the
 -- orchestrator discards output.success's return, so delivery is captured here.
 function chat:add_tool_output(tool, opts) delivered = opts; return opts end
+-- Mirrors Chat:add_callback(event, callback) in the installed plugin; the
+-- CodeCompanionChatCreated handler now calls it unconditionally
+-- (on_closed and on_completed), so record registrations instead of erroring.
+local callbacks = {}
+function chat:add_callback(event, cb) callbacks[event] = cb; return cb end
 local deny=false
 package.loaded['config.glimmer_tools']={approval_hook=function(n,orig)
  return function(tool,tools)assert(n=='read_file' and orig==true and tools.chat==chat)
@@ -141,6 +151,16 @@ has(nav{action='incoming',line=3,symbol='word'},'caller');test(method=='callHier
 has(nav{action='outgoing',line=3,symbol='word'},'callee');test(method=='callHierarchy/outgoingCalls')
 reply={contents={value='doc'}};has(nav{action='hover',line=3,symbol='word'},'doc')
 reply='timeout';has(nav{action='document_symbols'},'timed out')
+-- reliability: server-empty (null) is a valid empty answer, not an error
+reply=vim.NIL;has(nav{action='definition',line=3,symbol='word'},'No LSP result')
+-- reliability: an empty result table is also a server-empty answer
+reply={};has(nav{action='definition',line=3,symbol='word'},'No LSP result')
+-- reliability: unrelated userdata is not vim.NIL and must fail safely
+test(io.stdout ~= vim.NIL, 'mock userdata differs from vim.NIL')
+reply='userdata';has(nav{action='definition',line=3,symbol='word'},'Unexpected LSP result')
+-- reliability: -32802 is ServerCancelled and must not be retried
+request_calls=0;reply='cancelled'
+has(nav{action='definition',line=3,symbol='word'},'LSP request failed');test(request_calls==1,'ServerCancelled not retried')
 reply={{name='word',selectionRange=range}}
 commands.GlimmerNavCheck({args=f});test(report.checks.policy_read=='PASS' and report.client=='rust_analyzer')
 local keys={}

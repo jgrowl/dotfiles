@@ -93,12 +93,25 @@ grep -E '^FAIL|checks, ' "$tmp/policy.txt" 2>/dev/null || { echo "FAIL  policy s
 # --- 4. Navigation suite (source codecompanion.lua, mocked) -----------------
 # The test stubs `vim` itself, so run it under nvim --clean with the real
 # `vim` global cleared first; it then dofiles the source plugin file.
+# A bare `-c 'qa!'` would exit 0 even after a Lua error, so the script is
+# run under pcall and any failure exits non-zero; the marker check below
+# additionally requires a positive assertion-completion count, so a run
+# that errors before printing the marker (or prints "0 assertions passed")
+# cannot be mistaken for success.
 echo "== navigation suite (source: dot_config/nvim/lua/plugins/codecompanion.lua + config/glimmer_navigation.lua)"
 (cd "$ws" && nvim --headless --clean \
-  -c "lua vim=nil; arg={'$repo/dot_config/nvim/lua/plugins/codecompanion.lua','$repo/dot_config/nvim/lua/config/glimmer_navigation.lua'}; dofile('$here/glimmer-nav-regression.lua')" \
-  -c 'qa!' > "$tmp/navigation.txt" 2>&1) || status=1
-grep -E 'assertions passed|Error' "$tmp/navigation.txt" 2>/dev/null \
-  || { echo "FAIL  navigation suite did not run"; status=1; }
+  -c "lua vim=nil; arg={'$repo/dot_config/nvim/lua/plugins/codecompanion.lua','$repo/dot_config/nvim/lua/config/glimmer_navigation.lua'}; local ok, err = pcall(dofile, '$here/glimmer-nav-regression.lua'); if not ok then io.stderr:write('Lua error: ' .. tostring(err) .. '\n'); os.exit(1) end" \
+  -c 'qa!' > "$tmp/navigation.txt" 2>&1)
+nav_status=$?
+if ((nav_status != 0)); then
+  echo "FAIL  navigation suite exited $nav_status"
+  sed 's/^/      /' "$tmp/navigation.txt" 2>/dev/null
+  status=1
+fi
+if ! grep -Eq '^[1-9][0-9]* assertions passed' "$tmp/navigation.txt" 2>/dev/null; then
+  echo "FAIL  navigation suite did not report a positive assertion count"
+  status=1
+fi
 
 # --- 3. Config suite (deployed config) ---------------------------------------
 echo "== config suite (deployed ~/.config/nvim)"

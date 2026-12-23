@@ -203,14 +203,26 @@ local function source(ctx, rel)
         return nil, 'Non-file or large buffer.'
       end
 
+      local ok, lines = pcall(vim.api.nvim_buf_get_lines, b, 0, -1, false)
+
+      if not ok then
+        return nil, 'Could not read buffer.'
+      end
+
       buf = b
-      rows = vim.api.nvim_buf_get_lines(b, 0, -1, false)
+      rows = lines
       break
     end
   end
 
   if not rows then
-    rows = vim.fn.readfile(path)
+    local ok, disk_rows = pcall(vim.fn.readfile, path)
+
+    if not ok then
+      return nil, 'Could not read file.'
+    end
+
+    rows = disk_rows
   end
 
   return {
@@ -311,7 +323,12 @@ local function cargo_workspace(ctx, args)
     return 'Cargo metadata failed, exit ' .. tostring(r.code) .. '. No membership inferred.'
   end
 
-  local data = vim.json.decode(r.stdout)
+  local ok, data = pcall(vim.json.decode, r.stdout or '')
+
+  if not ok or type(data) ~= 'table' or type(data.workspace_members) ~= 'table' or type(data.packages) ~= 'table' then
+    return 'Cargo metadata returned an unexpected result. No membership inferred.'
+  end
+
   local members, result = {}, {}
 
   for _, id in ipairs(data.workspace_members) do
@@ -381,6 +398,7 @@ local function rust_structure(ctx, args)
   local out = {}
   local count = 0
   local start = number(args.start, 1) or 1
+  local target_line = number(args.line)
 
   local function visit(node)
     if #out >= 81 then
@@ -403,7 +421,7 @@ local function rust_structure(ctx, args)
       first = first + 1
       last = last + (col > 0 and 1 or 0)
 
-      if (not args.symbol or args.symbol == '' or args.symbol == name) and (not args.line or first == args.line) then
+      if (not args.symbol or args.symbol == '' or args.symbol == name) and (not target_line or first == target_line) then
         count = count + 1
 
         if count >= start then
@@ -570,19 +588,23 @@ local function locations(ctx, doc, op, items, args)
       return
     end
 
-    local row = rel .. ':' .. (range.start.line + 1) .. (label and (' ' .. label) or '')
+    -- Deduplicate by location, not by line: distinct hits on the same
+    -- line at different columns are different results.
+    local key = rel .. ':' .. (range.start.line + 1) .. ':' .. tostring(range.start.character or 0)
 
-    if not seen[row] then
-      seen[row] = true
-      out[#out + 1] = row
+    if not seen[key] then
+      seen[key] = true
+      out[#out + 1] = rel .. ':' .. (range.start.line + 1) .. (label and (' ' .. label) or '')
     end
   end
 
   local visited = 0
+  local truncated = false
 
   local function walk(list)
     for _, item in ipairs(list) do
       if #out >= 80 or visited >= 2500 then
+        truncated = true
         break
       end
 
@@ -617,7 +639,7 @@ local function locations(ctx, doc, op, items, args)
     out[1] = 'No visible results. Index coverage may be incomplete.'
   end
 
-  if #out >= 80 or visited >= 2500 then
+  if truncated then
     out[#out + 1] = '[result limit reached]'
   end
 
@@ -788,11 +810,22 @@ local function query_lsp(ctx, args)
     end
 
     if reply.err then
+      -- LSP error codes are not retried: -32802 is ServerCancelled
+      -- (not ServerNotInitialized, -32002), and blindly retrying a
+      -- cancelled request can duplicate or resurrect cancelled work.
       return nil, 'LSP request failed. Check client support and indexing.'
     end
 
-    if type(reply.result) ~= 'table' or not next(reply.result) then
-      return nil, 'Empty LSP response. This does not prove absence.'
+    -- Only an explicit vim.NIL identity or an empty table is a
+    -- server-empty result (null or []). Arbitrary userdata (e.g.
+    -- io.stdout) is not vim.NIL and must not be misclassified.
+    if reply.result == vim.NIL or (type(reply.result) == 'table' and next(reply.result) == nil) then
+      return nil, 'No LSP result. This does not prove absence.'
+    end
+
+    -- Validate the type before callers access table fields.
+    if type(reply.result) ~= 'table' then
+      return nil, 'Unexpected LSP result. This does not prove absence.'
     end
 
     return reply.result
@@ -845,8 +878,11 @@ local function query_lsp(ctx, args)
 
     local origin = items[1]
 
-    if origin.uri ~= params.textDocument.uri then
-      return 'Call hierarchy resolved elsewhere. Check the definition first.'
+    -- The server may legitimately resolve a use site to a declaration
+    -- in another file (trait method, re-export). Use the origin item
+    -- as returned; only refuse when it is not a usable item.
+    if type(origin) ~= 'table' or type(origin.uri) ~= 'string' or type(origin.range) ~= 'table' then
+      return 'Call hierarchy needs an unambiguous symbol.'
     end
 
     items, err = request('callHierarchy/' .. op .. 'Calls', { item = origin })
@@ -1140,7 +1176,15 @@ local delivery_stats = setmetatable({}, {
 })
 
 local function output_api(chat)
-  local info = debug.getinfo(chat.add_tool_output, 'u')
+  if not chat or type(chat.add_tool_output) ~= 'function' then
+    return 'unknown'
+  end
+
+  local ok, info = pcall(debug.getinfo, chat.add_tool_output, 'u')
+
+  if not ok or type(info) ~= 'table' then
+    return 'unknown'
+  end
 
   if info.nparams == 3 and not info.isvararg then
     return 'table'
@@ -1192,14 +1236,15 @@ local function send_nav_output(chat, tool, name, text, display)
   local result
 
   -- Lua method arity includes the implicit chat receiver.
-  -- Call the output method exactly once.
+  -- Call the output method exactly once; a broken host API must not
+  -- mask the tool result, so degrade to an unreported delivery.
   if api == 'table' then
-    result = chat:add_tool_output(tool, {
+    result = pcall(chat.add_tool_output, chat, tool, {
       content = text,
       display = display,
     })
   else
-    result = chat:add_tool_output(tool, text, display)
+    result = pcall(chat.add_tool_output, chat, tool, text, display)
   end
 
   local history = chat.messages or {}
