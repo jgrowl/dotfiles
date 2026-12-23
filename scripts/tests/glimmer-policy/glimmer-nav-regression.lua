@@ -11,10 +11,29 @@ local f='src/a.rs'
 local chat={adapter={name='glimmer'},bufnr=13}
 local cli={id=1, root_dir=root,name='rust_analyzer',offset_encoding='utf-16',config={filetypes={'rust'}}}
 local row={'fn word(x: i8) { words(word); }','fn words() {}','// æ word'}
+local lua_row={'local M = {}','function M.record() end','local recorded = 1','local recorder = 2'}
 local line=''
 local events,commands={},{}
-local real=function(p) if files[p] or p=='/home/jon' then return p end end
-local stat=function(p) if files[p] then return {type=files[p],size=12} end end
+-- The module computes the trusted Lua tree from ~/.local/share/chezmoi;
+-- the mock maps that expansion onto the /work/m root so local_path's
+-- realpath identity check passes and containment is exercised as in
+-- production (chat rooted at the parent chezmoi repository).
+local lua_tree=root..'/dot_config/nvim'
+local lua_file=lua_tree..'/lua/config/glimmer_stats.lua'
+local sibling_tree=root..'/dot_config/nvim2'
+local sibling_file=sibling_tree..'/lua/config/evil.lua'
+local lua_loaded, lua_init, lua_all, lua_wd, lua_wait_fail, lua_syms, lua_symlink, lua_ls_client, stylua_client
+local lua_init_clients, lua_bufloads, lua_request_calls
+local real=function(p)
+ if lua_symlink and p==lua_file then return lua_symlink end
+ if p=='/home/jon/.local/share/chezmoi/dot_config/nvim' then return lua_tree end
+ if files[p] or p=='/home/jon' or p==lua_tree or p==lua_file or p==sibling_tree or p==sibling_file then return p end end
+local stat=function(p)
+ if files[p] then return {type=files[p],size=12} end
+ if p==lua_file or p==sibling_file then return {type='file',size=12} end
+ -- Any proper ancestor of a Lua target is a directory.
+ if lua_file:sub(1,#p+1)==p..'/' or sibling_file:sub(1,#p+1)==p..'/' then return {type='directory',size=12} end
+end
 local method, reply, args, report, request_calls
 local uri='file:///work/m/src/a.rs'
 local range={start={line=0,character=3}}
@@ -27,17 +46,31 @@ local word=node('function_item',0,0,'word')
 local tree=node('source_file',0,1,nil,{word,node('function_item',1,1,'words')})
 vim={
  NIL={},
- wait=function()return false end,
- fn={expand=function(s) return s=='~' and '/home/jon' or s end,getcwd=function()return wd end,readfile=function()return row end},
+ wait=function(timeout, cond, interval)
+  if lua_wait_fail then return false end
+  if lua_wd then wd=lua_wd end
+  return cond() end,
+ fn={expand=function(s) return s=='~' and '/home/jon' or s:sub(1,2)=='~/' and '/home/jon/'..s:sub(3) or s end,getcwd=function()return wd end,
+ readfile=function(path) return path==lua_file and lua_row or row end,
+ bufadd=function(path) return path==lua_file and 20 or 5 end,
+ bufload=function() lua_bufloads=(lua_bufloads or 0)+1; lua_loaded=20; return true end},
  uv={fs_realpath=real,fs_stat=stat,fs_lstat=stat,cwd=function()return root end},
- bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''}},g={},log={levels={}},
+ bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''},[20]={filetype='lua',buftype=''},[21]={filetype='lua',buftype=''},[22]={filetype='lua',buftype=''}},g={},log={levels={}},
  tbl_keys=function(t)local a={};for k in pairs(t)do table.insert(a,k)end;return a end,
  api={nvim_create_autocmd=function(n,o)events[o.pattern or 'ui']=o.callback end,
  nvim_create_user_command=function(n,fn)commands[n]=fn end, nvim_create_augroup=function() return 1 end,
  nvim_get_current_buf=function()return chat.open and 13 or 5 end, nvim_buf_line_count=function(b)return b==5 and 3 or 1 end,
- nvim_buf_set_lines=function(_,_,_,_,l)line=l[1]end,nvim_buf_get_lines=function(b) return b==5 and row or {line} end,
- nvim_win_set_cursor=function()end,nvim_list_bufs=function()return{5}end,nvim_buf_is_loaded=function()return true end,
- nvim_buf_get_name=function()return root..'/'..f end,nvim_buf_get_offset=function()return 63 end},
+ nvim_buf_set_lines=function(_,_,_,_,l)line=l[1]end,
+ nvim_buf_get_lines=function(b)
+  if b==5 then return row end
+  if b==20 or b==21 then return lua_row end
+  return {line} end,
+ nvim_win_set_cursor=function()end,
+ nvim_list_bufs=function()return lua_loaded and {5,lua_loaded} or {5}end,
+ nvim_buf_is_loaded=function(b) if b==20 or b==21 or b==22 then return lua_loaded==b end return true end,
+ nvim_buf_get_name=function(b) return (b==20 or b==21 or b==22) and lua_file or root..'/'..f end,
+ nvim_buf_get_offset=function()return 63 end,
+ nvim_buf_is_changed=function(b) return b==21 end},
  print=function(o)report=o end,
  schedule=function(cb)cb()end,
  fs={basename=function()return'm'end,dir=function(path)local t={};for k,v in pairs(files)do local n=k:match('^'..path..'/([^/]+)$');if n then t[n]=v end end;return pairs(t)end},
@@ -47,7 +80,10 @@ vim={
  str_utfindex=function(s,e,i) local sub=s:sub(1,i)
   if utf8 then return utf8.len(sub) end
   local n=0 for byte in sub:gmatch('.') do if byte:byte() % 192 < 128 then n=n+1 end end return n end,
- lsp={get_clients=function()return{cli}end,buf_is_attached=function()return true end,util={convert_input_to_markdown_lines=function(s)return{s.value}end}},
+ lsp={get_clients=function(filter)
+  if lua_all then return lua_all end
+  if filter and filter.bufnr and lua_init then return lua_init end
+  return{cli}end,buf_is_attached=function()return true end,util={convert_input_to_markdown_lines=function(s)return{s.value}end}},
  treesitter={get_string_parser=function()return {parse=function()return{{root=function()return tree end}}end}end,
  get_node_text=function(n) return n==word and row[1] or n end},
  system=function(cmd,opts)assert(cmd[1]=='cargo' and cmd[6]=='--frozen' and cmd[8]==root..'/Cargo.toml' and opts.cwd==root);return{wait=function()return{code=0,stdout='{}'}end}end,
@@ -58,10 +94,30 @@ function cli:request_sync(m,p)
  request_calls=(request_calls or 0)+1
  if m=='textDocument/prepareCallHierarchy' then return{result={{uri=uri,range=range,selectionRange=range,name='word'}}} end
  if reply=='timeout' then return nil end
+ if reply=='nilresult' then return {} end
  if reply=='cancelled' then return {err={code=-32802}} end
  if reply=='userdata' then return {result=io.stdout} end
  return {result=reply}
 end
+-- LuaLS / StyLua mock clients. lua_init drives the attach wait;
+-- lua_all drives single-client selection (StyLua coexistence).
+lua_ls_client={id=2, root_dir=lua_tree,name='lua_ls',offset_encoding='utf-16',initialized=true,config={filetypes={'lua'}}}
+stylua_client={id=3, root_dir=lua_tree,name='stylua',offset_encoding='utf-16',initialized=true,config={filetypes={'lua'}}}
+function lua_ls_client:supports_method(m) return m~=nil end
+function stylua_client:supports_method(m) return m~=nil end
+function lua_ls_client:request_sync(m,p) method,args=m,p; lua_request_calls=(lua_request_calls or 0)+1; return {result=lua_syms} end
+lua_init_clients={lua_ls_client}
+local lua_path=lua_tree:sub(#root+2)..'/lua/config/glimmer_stats.lua'
+local lua_uri='file://'..lua_file
+-- Prebuilt LuaLS symbol replies for the filter tests.
+local lua_syms_all={{name='recorded',selectionRange={start={line=0,character=0}}},
+ {name='recorder',selectionRange={start={line=0,character=0}}},
+ {name='M.record',selectionRange={start={line=1,character=0}}},
+ {name='M.other',selectionRange={start={line=1,character=0}}},
+ {name='record',selectionRange={start={line=2,character=0}}}}
+local lua_syms_many={}
+for i=1,85 do lua_syms_many[i]={name='filler'..i,selectionRange={start={line=i,character=0}}} end
+lua_syms_many[#lua_syms_many+1]={name='M.record',selectionRange={start={line=86,character=0}}}
 local delivered
 -- Mirrors Chat:add_tool_output(tool, opts) in the installed plugin; the
 -- orchestrator discards output.success's return, so delivery is captured here.
@@ -155,6 +211,9 @@ reply='timeout';has(nav{action='document_symbols'},'timed out')
 reply=vim.NIL;has(nav{action='definition',line=3,symbol='word'},'No LSP result')
 -- reliability: an empty result table is also a server-empty answer
 reply={};has(nav{action='definition',line=3,symbol='word'},'No LSP result')
+-- reliability: an error-free reply with result=nil is a server-empty
+-- answer, not an unexpected result or a timeout
+reply='nilresult';has(nav{action='definition',line=3,symbol='word'},'No LSP result')
 -- reliability: unrelated userdata is not vim.NIL and must fail safely
 test(io.stdout ~= vim.NIL, 'mock userdata differs from vim.NIL')
 reply='userdata';has(nav{action='definition',line=3,symbol='word'},'Unexpected LSP result')
@@ -179,5 +238,47 @@ commands.GlimmerOutputCheck();test(report.api=='table' and report.tool_messages=
 chat.adapter.name='openai';local before=report;commands.GlimmerOutputCheck()
 test(report==before, 'GlimmerOutputCheck refuses non-Glimmer chats')
 chat.adapter.name='glimmer'
+test(nav_module.brief():find('use project_map',1,true)~=nil, 'brief still generates navigation guidance')
+-- Lua Phase 1: unopened trusted Lua file auto-attaches and selects LuaLS
+-- (not StyLua); filtering is applied before the 80-result allowance.
+lua_init=lua_init_clients; lua_all={lua_ls_client,stylua_client}; lua_loaded=nil; lua_syms=lua_syms_all
+s=nav{action='document_symbols',path=lua_path}
+has(s,'dot_config/nvim/lua/config/glimmer_stats.lua:1'); test(not s:find('src/a.rs'))
+lua_syms=lua_syms_many
+s=nav{action='document_symbols',path=lua_path,symbol='M.record'};has(s,'dot_config/nvim/lua/config/glimmer_stats.lua:87');test(not s:find('filler'))
+s=nav{action='document_symbols',path=lua_path,symbol='record'};has(s,'dot_config/nvim/lua/config/glimmer_stats.lua:87');test(not s:find('filler'))
+lua_syms=lua_syms_all
+s=nav{action='document_symbols',path=lua_path,symbol='record'}
+has(s,'dot_config/nvim/lua/config/glimmer_stats.lua:3');has(s,'dot_config/nvim/lua/config/glimmer_stats.lua:2')
+test(not s:find('recorded') and not s:find('recorder') and not s:find('M.other'))
+-- Already-loaded (unsaved) buffer: reused, not reloaded (no bufload).
+lua_loaded=21
+s=nav{action='document_symbols',path=lua_path};has(s,'dot_config/nvim/lua/config/glimmer_stats.lua:1')
+-- Untrusted / refused paths never auto-attach and never load a buffer.
+lua_loaded=nil; lua_bufloads=0; lua_request_calls=0
+has(nav{action='document_symbols',path='dot_config/nvim2/lua/config/evil.lua'},'trusted Lua')
+test(lua_bufloads==0 and lua_request_calls==0, 'sibling prefix loads nothing')
+lua_loaded=nil;lua_symlink='/etc/passwd'
+-- Symlink escape: local_path rejects before any buffer load.
+has(nav{action='document_symbols',path=lua_path},'refused')
+test(lua_bufloads==0 and lua_request_calls==0, 'symlink escape loads nothing');lua_symlink=nil
+-- Initialization timeout is bounded and reported, with no LSP dispatch.
+lua_init=nil; lua_all=nil; lua_bufloads=0; lua_request_calls=0; lua_wait_fail=true
+has(nav{action='document_symbols',path=lua_path},'lua_ls attached')
+test(lua_request_calls==0, 'timeout dispatches no LSP request')
+lua_wait_fail=false;lua_init=lua_init_clients;lua_all={lua_ls_client,stylua_client}
+-- Project change during the initialization wait is rejected and no LSP
+-- request is dispatched against the changed project.
+lua_init=nil; lua_all=nil; lua_bufloads=0; lua_request_calls=0; lua_wd='/home/jon'
+has(nav{action='document_symbols',path=lua_path},'Chat or project changed')
+test(lua_request_calls==0, 'project change dispatches no LSP request')
+lua_wd=nil; wd=root; lua_init=lua_init_clients; lua_all={lua_ls_client,stylua_client}
+-- GlimmerNavCheck is language-aware for Lua and passes without Rust checks.
+lua_init=lua_init_clients; lua_all={lua_ls_client,stylua_client}; lua_loaded=nil; lua_syms=lua_syms_all
+commands.GlimmerNavCheck({args=lua_path})
+test(report.language=='lua' and report.client=='lua_ls' and report.checks.lua_ls_attached=='PASS'
+ and report.checks.lua_document_symbols=='PASS' and report.checks.lsp_symbols=='PASS'
+ and report.checks.rust_items==nil, 'Lua check is language-aware')
+lua_init=nil; lua_all=nil; lua_loaded=nil
 test(nav_module.brief():find('use project_map',1,true)~=nil, 'brief still generates navigation guidance')
 print(count..' assertions passed with mocked Neovim, LSP, Cargo, Tree-sitter, policy and v19 tool callbacks.')

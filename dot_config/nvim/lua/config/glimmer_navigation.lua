@@ -21,6 +21,16 @@ local trusted_rust_roots = {
   [vim.fn.expand '~/Code/github/sawfan/mnemosyne_rs'] = true,
 }
 
+-- LuaLS initialization runs no build scripts, but loading Lua buffers
+-- still executes FileType configuration, so Lua auto-attach is
+-- limited to this trusted tree. The tree is the chezmoi source's
+-- deployed Neovim config; chats may be rooted at the parent chezmoi
+-- repository, so containment is checked against this canonical tree
+-- rather than ctx.root.
+local trusted_lua_roots = {
+  [vim.uv.fs_realpath(vim.fn.expand '~/.local/share/chezmoi/dot_config/nvim') or ''] = true,
+}
+
 -----------------------------------------------------------------------
 -- Glimmer semantic navigation
 -----------------------------------------------------------------------
@@ -490,7 +500,9 @@ local function lsp_client(ctx, doc, method)
 
     root = root and vim.uv.fs_realpath(root)
 
-    if root and (root == ctx.root or relative(ctx.root, root)) and relative(root, doc.path) and c:supports_method(method, doc.buf) then
+    -- StyLua is a formatter, not a semantic server; never select it
+    -- for navigation queries even when it is attached.
+    if c.name ~= 'stylua' and root and (root == ctx.root or relative(ctx.root, root)) and relative(root, doc.path) and c:supports_method(method, doc.buf) then
       local attached = doc.buf and vim.lsp.buf_is_attached(doc.buf, c.id)
 
       local rust = doc.rel:match '%.rs$' and (c.name == 'rust_analyzer' or c.name == 'rust-analyzer')
@@ -558,6 +570,26 @@ end
 -- Filter and normalize language-server locations
 -----------------------------------------------------------------------
 
+-- document_symbols filter: a dotted query matches only the exact
+-- qualified name; a bare query matches the exact unqualified name
+-- or the final qualified component, never a longer name such as
+-- 'recorded' or 'recorder'.
+local function symbol_matches(name, query)
+  if type(name) ~= 'string' or type(query) ~= 'string' or query == '' then
+    return false
+  end
+
+  if query:find('.', 1, true) then
+    return name == query
+  end
+
+  if name == query then
+    return true
+  end
+
+  return name:match '%.([^%.]+)$' == query
+end
+
 local function locations(ctx, doc, op, items, args)
   if items.uri or items.targetUri or items.name then
     items = { items }
@@ -617,7 +649,18 @@ local function locations(ctx, doc, op, items, args)
           add(target, target.name)
         end
       elseif op == 'document_symbols' or op == 'workspace' then
-        if op ~= 'workspace' or args.exact == false or item.name == args.symbol then
+        -- Filter before add() so non-matching items never consume the
+        -- 80-result allowance; recursion below is unconditional so a
+        -- matching child is found under a non-matching parent.
+        local keep
+
+        if op == 'workspace' then
+          keep = args.exact == false or item.name == args.symbol
+        else
+          keep = type(args.symbol) ~= 'string' or args.symbol == '' or symbol_matches(item.name, args.symbol)
+        end
+
+        if keep then
           add(item.location or {
             uri = vim.uri_from_fname(doc.path),
             range = item.selectionRange or item.range,
@@ -816,10 +859,12 @@ local function query_lsp(ctx, args)
       return nil, 'LSP request failed. Check client support and indexing.'
     end
 
-    -- Only an explicit vim.NIL identity or an empty table is a
-    -- server-empty result (null or []). Arbitrary userdata (e.g.
-    -- io.stdout) is not vim.NIL and must not be misclassified.
-    if reply.result == vim.NIL or (type(reply.result) == 'table' and next(reply.result) == nil) then
+    -- Only an explicit vim.NIL identity, Lua nil, or an empty table
+    -- is a server-empty result (null or []). Arbitrary userdata
+    -- (e.g. io.stdout) is not vim.NIL and must not be misclassified.
+    -- A missing reply or an explicit err above stays distinct from
+    -- this error-free empty answer.
+    if reply.result == vim.NIL or reply.result == nil or (type(reply.result) == 'table' and next(reply.result) == nil) then
       return nil, 'No LSP result. This does not prove absence.'
     end
 
@@ -911,10 +956,109 @@ local function ready(ctx, buf)
   return false
 end
 
+local function lua_ready(ctx, buf, method)
+  for _, c in ipairs(vim.lsp.get_clients { bufnr = buf }) do
+    if c.name == 'lua_ls' and c.initialized and c:supports_method(method, buf) then
+      return true
+    end
+  end
+
+  return false
+end
+
+local function attach_lua(ctx, args)
+  local method = methods[args.action]
+
+  -- The resolved absolute path must be canonically inside a trusted
+  -- Lua tree and pass the same read-policy, symlink and size checks
+  -- as every other read. source() enforces all of them before any
+  -- buffer is loaded.
+  local doc, why = source(ctx, args.path)
+
+  if not doc then
+    return why
+  end
+
+  local canonical = vim.uv.fs_realpath(doc.path)
+
+  local trusted = false
+
+  if canonical then
+    for root in pairs(trusted_lua_roots) do
+      if root ~= '' and (canonical == root or relative(root, canonical)) then
+        trusted = true
+        break
+      end
+    end
+  end
+
+  if not trusted then
+    return 'Lua auto-attach is restricted to trusted Lua trees.'
+  end
+
+  -- Reuse an existing buffer or load a hidden buffer. Neovim's
+  -- existing FileType configuration starts LuaLS; no visible editor
+  -- window is replaced and unsaved contents are preserved.
+  local buf = doc.buf or vim.fn.bufadd(doc.path)
+
+  if buf < 1 then
+    return 'Could not register Lua buffer.'
+  end
+
+  if not doc.buf then
+    local ok = pcall(vim.fn.bufload, buf)
+
+    if not ok or not vim.api.nvim_buf_is_loaded(buf) then
+      return 'Could not load Lua buffer.'
+    end
+  end
+
+  if vim.bo[buf].filetype ~= 'lua' then
+    return 'Expected Lua filetype. Check filetype detection.'
+  end
+
+  -- Wait for LuaLS to attach and initialize, with a bounded timeout.
+  -- Initialization does not guarantee indexing is complete.
+  if not lua_ready(ctx, buf, method) then
+    vim.wait(5000, function()
+      return not vim.api.nvim_buf_is_loaded(buf) or lua_ready(ctx, buf, method)
+    end, 50)
+  end
+
+  if root_dir() ~= ctx.root or not vim.api.nvim_buf_is_loaded(buf) then
+    return 'Project or buffer changed during startup.'
+  end
+
+  if not lua_ready(ctx, buf, method) then
+    return 'No initialized lua_ls attached after 5s. Check :checkhealth vim.lsp or retry after startup.'
+  end
+
+  -- Re-read the live buffer after initialization.
+  doc, why = source(ctx, args.path)
+
+  if not doc then
+    return why
+  end
+
+  if doc.buf ~= buf then
+    return 'Lua buffer changed. Retry.'
+  end
+
+  return query_lsp(ctx, args)
+end
+
 local function lsp(ctx, args)
+  if type(args.path) ~= 'string' or not methods[args.action] then
+    return query_lsp(ctx, args)
+  end
+
+  if args.path:match '%.lua$' then
+    return attach_lua(ctx, args)
+  end
+
   -- Untrusted projects retain the existing behavior.
   -- Never automatically load source buffers outside trusted roots.
-  if not trusted_rust_roots[ctx.root] or type(args.path) ~= 'string' or not args.path:match '%.rs$' or not methods[args.action] then
+  if not trusted_rust_roots[ctx.root] or not args.path:match '%.rs$' then
     return query_lsp(ctx, args)
   end
 
@@ -1085,7 +1229,7 @@ local definitions = {
   },
 
   code_nav = {
-    description = 'Semantic source navigation using Neovim language servers. Rust navigation can initialize rust-analyzer on demand in trusted projects. For workspace supply an anchor source path and symbol. For document_symbols supply path. Otherwise supply path, 1-based line and exact symbol. Incoming/outgoing list caller/callee declarations and can recover a unique Rust declaration anchor. Rust implementation and references searches aggregate active project workspaces.',
+    description = 'Semantic source navigation using Neovim language servers. Rust navigation can initialize rust-analyzer on demand in trusted projects. Lua navigation can load trusted Lua files into hidden buffers so lua_ls attaches on demand. For workspace supply an anchor source path and symbol. For document_symbols supply path, optionally with symbol to filter before the result limit: a dotted symbol matches only the exact qualified name, a bare symbol matches the exact unqualified name or final qualified component. Otherwise supply path, 1-based line and exact symbol. Incoming/outgoing list caller/callee declarations and can recover a unique Rust declaration anchor. Rust implementation and references searches aggregate active project workspaces.',
 
     run = lsp,
 
@@ -1581,25 +1725,67 @@ function M.check(arg)
 
     check('policy_read', true)
 
-    local parse_ok, outline = pcall(rust_structure, ctx, { path = arg })
+    if arg:match '%.lua$' then
+      report.language = 'lua'
 
-    report.outline = parse_ok and shorten(outline, 400) or 'Tree-sitter error'
+      -- Re-read after the auto-attach attempt below so buffer state
+      -- reflects the hidden buffer LuaLS was loaded into.
+      local ok, result = pcall(lsp, ctx, {
+        action = 'document_symbols',
+        path = arg,
+      })
 
-    check('rust_items', parse_ok and outline:find('1-based lines', 1, true))
+      doc = source(ctx, arg) or doc
 
-    local ok, result = pcall(lsp, ctx, {
-      action = 'document_symbols',
-      path = arg,
-    })
+      report.buf = doc.buf or 'unloaded'
+      report.filetype = doc.buf and vim.bo[doc.buf].filetype or 'unavailable'
 
-    -- Refresh the document after a possible hidden-buffer startup.
-    doc = source(ctx, arg) or doc
+      local lua_ls, lua_attached, lua_initialized, lua_supports
 
-    report.client = (lsp_client(ctx, doc, methods.document_symbols) or {}).name or 'unavailable'
+      for _, c in ipairs(vim.lsp.get_clients { bufnr = doc.buf }) do
+        if c.name == 'lua_ls' then
+          lua_ls = c
+          lua_attached = true
+          lua_initialized = c.initialized
+          lua_supports = c:supports_method(methods.document_symbols, doc.buf)
+        end
+      end
 
-    report.lsp_sample = ok and shorten(result, 400) or 'LSP request failed'
+      report.lua_ls = lua_ls and true or false
+      report.lua_attached = lua_attached or false
+      report.lua_initialized = lua_initialized or false
+      report.lua_document_symbols = lua_supports or false
 
-    check('lsp_symbols', ok and result:find(arg .. ':', 1, true))
+      report.client = lua_ls and 'lua_ls' or 'unavailable'
+      report.lsp_sample = ok and shorten(result, 400) or 'LSP request failed'
+
+      check('lua_buffer', doc.buf ~= nil)
+      check('lua_filetype', report.filetype == 'lua')
+      check('lua_ls_attached', lua_attached == true)
+      check('lua_ls_initialized', lua_initialized == true)
+      check('lua_document_symbols', lua_supports == true)
+      check('lsp_symbols', ok and result:find(arg .. ':', 1, true))
+    else
+      local parse_ok, outline = pcall(rust_structure, ctx, { path = arg })
+
+      report.outline = parse_ok and shorten(outline, 400) or 'Tree-sitter error'
+
+      check('rust_items', parse_ok and outline:find('1-based lines', 1, true))
+
+      local ok, result = pcall(lsp, ctx, {
+        action = 'document_symbols',
+        path = arg,
+      })
+
+      -- Refresh the document after a possible hidden-buffer startup.
+      doc = source(ctx, arg) or doc
+
+      report.client = (lsp_client(ctx, doc, methods.document_symbols) or {}).name or 'unavailable'
+
+      report.lsp_sample = ok and shorten(result, 400) or 'LSP request failed'
+
+      check('lsp_symbols', ok and result:find(arg .. ':', 1, true))
+    end
   end
 
   vim.print(report)
