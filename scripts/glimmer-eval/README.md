@@ -104,3 +104,16 @@ summary lines. Approval prompts are rejected rather than accepted, so a run
 can only do what the approval policy allows without asking; `run.log` counts
 them. Grading against the answer guide stays manual. The server has one slot,
 so do not use Glimmer interactively during a run.
+
+## Edit check
+
+    scripts/glimmer-eval/run-edit-check.sh [-n RUNS]
+
+Glimmer chats number `read_file` results (`12 | code`), so edits must not
+copy those prefixes. Each run asks Glimmer to rename a function in a
+small Lua file in a throwaway git project under `/tmp`, then checks the
+result: the old name is gone, no line-number prefixes leaked, the file
+parses, and it equals the expected rename exactly. Only `edit_file` on a
+path inside that project is approved; every other approval is rejected.
+`tools.txt` in each run directory shows the start of each tool result as
+Glimmer received it. On 2026-12-23 four runs passed, each in 21-34 s.

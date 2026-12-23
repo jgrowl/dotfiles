@@ -4,13 +4,17 @@
 --
 -- Contacts only the Glimmer server configured in the adapter. Any tool call
 -- that would show an approval prompt is rejected, never accepted, so a run
--- cannot do more than the approval policy allows without asking.
+-- cannot do more than the approval policy allows without asking. The one
+-- exception is opt-in for edit checks (GLIMMER_BENCH_ALLOW_EDIT=1, used by
+-- run-edit-check.sh in a throwaway project): edit_file on a path inside
+-- the working directory is accepted.
 --
 -- Environment: GLIMMER_BENCH_PROMPT (prompt file), GLIMMER_BENCH_OUT
 -- (existing output directory), GLIMMER_BENCH_LEVEL (reasoning effort or
 -- "default"), GLIMMER_BENCH_TIMEOUT_MS (optional, default 20 minutes).
 -- Writes answer.md (final response), transcript.md (chat buffer),
--- stats.txt (:Glimmer stats report) and run.log.
+-- tools.txt (the first lines of each tool result), stats.txt (:Glimmer
+-- stats report) and run.log.
 
 local PROMPT_FILE = assert(vim.env.GLIMMER_BENCH_PROMPT, 'GLIMMER_BENCH_PROMPT not set')
 local OUT = assert(vim.env.GLIMMER_BENCH_OUT, 'GLIMMER_BENCH_OUT not set')
@@ -62,12 +66,38 @@ local ok, err = xpcall(function()
   local labels = require 'codecompanion.interactions.chat.tools.labels'
   local rejected = 0
 
+  local allow_edit = vim.env.GLIMMER_BENCH_ALLOW_EDIT == '1'
+
+  local cwd = vim.fs.normalize(vim.uv.cwd())
+
+  ---The path of an edit_file approval: the tool prompt "Edit `path`?" or
+  ---the diff review titled "Proposed changes for `path`:".
+  local function edit_path(opts)
+    if opts.name == 'edit_file' and type(opts.prompt) == 'string' then
+      return opts.prompt:match '^Edit `([^`]+)`%?'
+    end
+
+    if opts.name == nil and type(opts.title) == 'string' then
+      return opts.title:match '^Proposed changes for `([^`]+)`:'
+    end
+  end
+
   approval_prompt.request = function(_, opts)
-    rejected = rejected + 1
-    say('approval prompt for %s: rejected', tostring(opts.name))
+    local path = edit_path(opts)
+    local full = path and not path:find('..', 1, true) and vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
+    local inside = full and full:sub(1, #cwd + 1) == cwd .. '/'
+    local want = labels.reject
+
+    if allow_edit and inside then
+      want = labels.accept
+      say('approval prompt for edit_file %s: accepted', path)
+    else
+      rejected = rejected + 1
+      say('approval prompt for %s: rejected', tostring(opts.name or opts.title))
+    end
 
     for _, choice in ipairs(opts.choices or {}) do
-      if choice.label == labels.reject then
+      if choice.label == want then
         vim.schedule(choice.callback)
         return
       end
@@ -140,6 +170,16 @@ local ok, err = xpcall(function()
     end
   end
 
+  -- The start of each tool result as the model received it.
+  local tool_lines = {}
+
+  for _, m in ipairs(chat.messages) do
+    if m.role == 'tool' and type(m.content) == 'string' then
+      tool_lines[#tool_lines + 1] = '--- ' .. tostring(m.tools and m.tools.call_id or '?') .. '\n' .. table.concat(vim.list_slice(vim.split(m.content, '\n', { plain = true }), 1, 6), '\n')
+    end
+  end
+
+  write('tools.txt', table.concat(tool_lines, '\n') .. '\n')
   write('answer.md', answer or '')
   write('transcript.md', table.concat(vim.api.nvim_buf_get_lines(chat.bufnr, 0, -1, false), '\n') .. '\n')
   write('stats.txt', require('config.glimmer_instrumentation').format_report(chat.bufnr) .. '\n')
