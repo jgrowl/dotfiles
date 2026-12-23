@@ -2,6 +2,7 @@
 
 OPENAI_API_KEY="$(op read 'op://Private/ChatGPT/avante')"
 CLAUDE_CODE_OAUTH_TOKEN="$(op read 'op://Private/Claude/api_key')"
+GEMINI_API_KEY="$(op read 'op://Private/Gemini/api_key')"
 
-export OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+export OPENAI_API_KEY CLAUDE_CODE_OAUTH_TOKEN GEMINI_API_KEY
 exec "$@"

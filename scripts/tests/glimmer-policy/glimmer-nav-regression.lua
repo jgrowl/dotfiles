@@ -6,7 +6,10 @@ local nav_path=(arg and arg[2]) or 'dot_config/nvim/lua/config/glimmer_navigatio
 local root='/work/m'
 local wd=root
 local files={['/work/m']='directory',['/work/m/src']='directory',['/work/m/src/a.rs']='file',['/work/m/src/b.rs']='file',
-  ['/work/m/src/blocked.rs']='file',['/work/m/src/secret.rs']='file',['/work/m/link']='link',['/work/m/Cargo.toml']='file'}
+  ['/work/m/src/blocked.rs']='file',['/work/m/src/secret.rs']='file',['/work/m/link']='link',['/work/m/Cargo.toml']='file',
+  ['/work/m/src/fixture.rs']='file',['/work/m/src/empty.rs']='file',['/work/m/src/notes.md']='file',
+  ['/work/m/src/many.rs']='file',['/work/m/src/bigline.rs']='file',['/work/m/src/esc']='link',
+  ['/work/m2/secret.txt']='file'}
 local f='src/a.rs'
 local chat={adapter={name='glimmer'},bufnr=13}
 local cli={id=1, root_dir=root,name='rust_analyzer',offset_encoding='utf-16',config={filetypes={'rust'}}}
@@ -14,6 +17,21 @@ local row={'fn word(x: i8) { words(word); }','fn words() {}','// æ word'}
 local lua_row={'local M = {}','function M.record() end','local recorded = 1','local recorder = 2'}
 local line=''
 local events,commands={},{}
+-- read_numbered fixtures. Disk rows differ from buffer rows so origin
+-- preference is observable; buffer 5 is loaded (see nvim mocks below)
+-- and nvim_buf_get_name maps it to root..'/'..f (src/a.rs).
+local rn_disk, rn_buffer, rn_bufload_seen, rn_buf30_loaded, rn_buf30_changed, rn_disk_reads, rn_buffer_reads
+local rn_fixture_disk = {
+  'fn example() {', '    let value = 42;', '', '    println!("{}", value);', '}',
+  '45 | pre-numbered', '# Heading', '```lua', '  local x = 1\t', 'trailing   ',
+  'æ unicode', 'last',
+}
+local rn_fixture_buffer = { 'BUFFER-FIRST', '    buffer second  ', '   ', 'BUFFER-FOURTH', 'BUFFER-FIFTH' }
+local rn_empty_disk = {}
+local rn_notes_disk = { '# Title', '', '```rust', 'fn f() {}', '```', '1 | already numbered' }
+local rn_many_disk = {}
+for i = 1, 5000 do rn_many_disk[i] = string.format('line %d: %s', i, string.rep('x', 40)) end
+local rn_bigline_disk = { 'ok one', string.rep('y', 14000), 'ok three' }
 -- The module computes the trusted Lua tree from ~/.local/share/chezmoi;
 -- the mock maps that expansion onto the /work/m root so local_path's
 -- realpath identity check passes and containment is exercised as in
@@ -30,6 +48,8 @@ local real=function(p)
  if files[p] or p=='/home/jon' or p==lua_tree or p==lua_file or p==sibling_tree or p==sibling_file then return p end end
 local stat=function(p)
  if files[p] then return {type=files[p],size=12} end
+ if p==root..'/src/many.rs' then return {type='file',size=300000} end
+ if p==root..'/src/bigline.rs' then return {type='file',size=20000} end
  if p==lua_file or p==sibling_file then return {type='file',size=12} end
  -- Any proper ancestor of a Lua target is a directory.
  if lua_file:sub(1,#p+1)==p..'/' or sibling_file:sub(1,#p+1)==p..'/' then return {type='directory',size=12} end
@@ -51,11 +71,18 @@ vim={
   if lua_wd then wd=lua_wd end
   return cond() end,
  fn={expand=function(s) return s=='~' and '/home/jon' or s:sub(1,2)=='~/' and '/home/jon/'..s:sub(3) or s end,getcwd=function()return wd end,
- readfile=function(path) return path==lua_file and lua_row or row end,
+ readfile=function(path)
+  if rn_disk_reads then rn_disk_reads[#rn_disk_reads+1]=path end
+  if path==root..'/src/fixture.rs' then return rn_disk or rn_fixture_disk end
+  if path==root..'/src/empty.rs' then return rn_empty_disk end
+  if path==root..'/src/notes.md' then return rn_notes_disk end
+  if path==root..'/src/many.rs' then return rn_many_disk end
+  if path==root..'/src/bigline.rs' then return rn_bigline_disk end
+  return path==lua_file and lua_row or row end,
  bufadd=function(path) return path==lua_file and 20 or 5 end,
  bufload=function() lua_bufloads=(lua_bufloads or 0)+1; lua_loaded=20; return true end},
  uv={fs_realpath=real,fs_stat=stat,fs_lstat=stat,cwd=function()return root end},
- bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''},[20]={filetype='lua',buftype=''},[21]={filetype='lua',buftype=''},[22]={filetype='lua',buftype=''}},g={},log={levels={}},
+ bo={[13]={filetype='codecompanion',modifiable=true},[5]={buftype=''},[20]={filetype='lua',buftype=''},[21]={filetype='lua',buftype=''},[22]={filetype='lua',buftype=''},[30]={buftype=''}},g={},log={levels={}},
  tbl_keys=function(t)local a={};for k in pairs(t)do table.insert(a,k)end;return a end,
  api={nvim_create_autocmd=function(n,o)events[o.pattern or 'ui']=o.callback end,
  nvim_create_user_command=function(n,fn)commands[n]=fn end, nvim_create_augroup=function() return 1 end,
@@ -63,14 +90,26 @@ vim={
  nvim_buf_set_lines=function(_,_,_,_,l)line=l[1]end,
  nvim_buf_get_lines=function(b)
   if b==5 then return row end
+  if b==30 then
+   if rn_buffer_reads then rn_buffer_reads[#rn_buffer_reads+1]='30' end
+   return rn_buffer or {}
+  end
   if b==20 or b==21 then return lua_row end
   return {line} end,
  nvim_win_set_cursor=function()end,
- nvim_list_bufs=function()return lua_loaded and {5,lua_loaded} or {5}end,
- nvim_buf_is_loaded=function(b) if b==20 or b==21 or b==22 then return lua_loaded==b end return true end,
- nvim_buf_get_name=function(b) return (b==20 or b==21 or b==22) and lua_file or root..'/'..f end,
+ nvim_list_bufs=function()
+  local bufs={5}
+  if lua_loaded then bufs[#bufs+1]=lua_loaded end
+  if rn_buf30_loaded then bufs[#bufs+1]=30 end
+  return bufs end,
+ nvim_buf_is_loaded=function(b)
+  if b==30 then return rn_buf30_loaded end
+  if b==20 or b==21 or b==22 then return lua_loaded==b end return true end,
+ nvim_buf_get_name=function(b)
+  if b==30 then return root..'/src/fixture.rs' end
+  return (b==20 or b==21 or b==22) and lua_file or root..'/'..f end,
  nvim_buf_get_offset=function()return 63 end,
- nvim_buf_is_changed=function(b) return b==21 end},
+ nvim_buf_is_changed=function(b) return b==21 or (b==30 and rn_buf30_changed) end},
  print=function(o)report=o end,
  schedule=function(cb)cb()end,
  fs={basename=function()return'm'end,dir=function(path)local t={};for k,v in pairs(files)do local n=k:match('^'..path..'/([^/]+)$');if n then t[n]=v end end;return pairs(t)end},
@@ -151,10 +190,22 @@ test(line=='@{navigate} ')
 local opts=spec.opts.interactions.chat
 package.loaded['codecompanion.config']=spec.opts
 local t=opts.tools
-test(#t.groups.navigate.tools==4 and t.groups.agent==nil)
+test(#t.groups.navigate.tools==5 and t.groups.agent==nil)
 test(#t.opts.default_tools==1 and t.opts.default_tools[1]=='agent')
 test(t.opts.approval_mode=='auto' and t.delete_file.opts.protect)
 test(t.cargo_workspace.opts.require_approval_before==true)
+-- read_numbered is a source-content tool: approval is required and the
+-- read_file policy is re-enforced inside source().
+test(t.read_numbered.opts.require_approval_before==true)
+test(t.read_numbered.opts.protect==true)
+local rn_schema=t.read_numbered.callback().schema['function']
+test(rn_schema.name=='read_numbered' and rn_schema.parameters.additionalProperties==false
+  and rn_schema.parameters.required[1]=='path' and rn_schema.parameters.required[2]=='start_line'
+  and rn_schema.parameters.required[3]=='end_line'
+  and rn_schema.parameters.properties.start_line.type=='integer'
+  and rn_schema.parameters.properties.end_line.type=='integer'
+  and rn_schema.description:find('1-based',1,true) and rn_schema.description:find('inclusive',1,true)
+  and rn_schema.parameters.properties.start_line.description:find('inclusive',1,true), 'read_numbered schema documents 1-based inclusive ranges')
 test(t.code_nav.opts.require_approval_before({args={action='hover'}}))
 test(not t.code_nav.opts.require_approval_before({args={action='implementation'}}))
 test(opts.opts.system_prompt({adapter={name='openai'}, default_system_prompt='base'})=='base')
@@ -287,4 +338,148 @@ test(brief:find('document_symbols with a symbol filter',1,true)~=nil
   and brief:find('M.record',1,true)~=nil and brief:find('lua_ls attaches on demand',1,true)~=nil
   and brief:find('Empty LuaLS results do not prove absence',1,true)~=nil
   and brief:find('avoid run_command for routine source discovery',1,true)~=nil, 'brief includes Lua navigation guidance')
+test(brief:find('prefer read_numbered',1,true)~=nil and brief:find('1-based',1,true)~=nil
+  and brief:find('not part of the source text',1,true)~=nil and brief:find('never copy them into edits',1,true)~=nil
+  and brief:find('Never estimate exact source locations',1,true)~=nil, 'brief includes read_numbered guidance')
+-- ----------------------------------------------------------------------
+-- read_numbered (NUMBERED-READ-829461)
+-- ----------------------------------------------------------------------
+local function rn(a)
+  return run('read_numbered', a)
+end
+local function rn_raw(n, a)
+  local tool=t[n].callback()
+  tool.args=a
+  local meta={tools={chat=chat}}
+  tool.handlers.setup(tool, meta)
+  local r=tool.cmds[1](tool, a)
+  assert(r.status=='success', n..' failed '..tostring(r.data))
+  return r.data
+end
+local function rn_split(s)
+  local out={}
+  for line in (s..'\n'):gmatch('(.-)\n') do out[#out+1]=line end
+  return out
+end
+-- Disk fallback, first line, nonzero offset, inclusive end, blank lines,
+-- indentation, trailing whitespace, pre-numbered lines, total count.
+rn_bufload_seen=nil; rn_buffer=nil; rn_disk=nil; rn_disk_reads={}; rn_buffer_reads={}
+local s=rn({path='src/fixture.rs', start_line=1, end_line=4})
+local ls=rn_split(s)
+test(ls[1]=='Source: src/fixture.rs' and ls[2]=='Lines 1-4 of 12 (1-based)'
+  and ls[3]=='Origin: disk file', 'read_numbered header reports source, range, total, disk origin')
+test(ls[5]=='1 | fn example() {' and ls[6]=='2 |     let value = 42;'
+  and ls[7]=='3 | ' and ls[8]=='4 |     println!("{}", value);', '1-based first-line read preserves indentation and blank lines')
+test(#rn_disk_reads==1 and rn_disk_reads[1]==root..'/src/fixture.rs', 'disk fallback reads the approved disk source once')
+test(rn_buffer_reads==nil or #rn_buffer_reads==0, 'disk fallback does not consult the loaded buffer')
+s=rn({path='src/fixture.rs', start_line=6, end_line=8})
+ls=rn_split(s)
+test(ls[2]=='Lines 6-8 of 12 (1-based)' and ls[5]=='6 | 45 | pre-numbered'
+  and ls[6]=='7 | # Heading' and ls[7]=='8 | ```lua', 'nonzero offset, inclusive end, pre-numbered lines and Markdown preserved')
+s=rn({path='src/fixture.rs', start_line=9, end_line=12})
+ls=rn_split(s)
+test(ls[5]=='9 |   local x = 1\t' and ls[6]=='10 | trailing   ' and ls[7]=='11 | æ unicode'
+  and ls[8]=='12 | last' and ls[2]=='Lines 9-12 of 12 (1-based)', 'tabs, trailing whitespace and unicode preserved')
+s=rn({path='src/notes.md', start_line=1, end_line=6})
+ls=rn_split(s)
+test(ls[2]=='Lines 1-6 of 6 (1-based)' and ls[5]=='1 | # Title' and ls[6]=='2 | '
+  and ls[7]=='3 | ```rust' and ls[8]=='4 | fn f() {}' and ls[9]=='5 | ```'
+  and ls[10]=='6 | 1 | already numbered', 'Markdown headings and code fences preserved verbatim')
+-- Unsaved-buffer preference and origin reporting.
+rn_buf30_loaded=true; rn_buf30_changed=true; rn_buffer=rn_fixture_buffer; rn_disk_reads={}; rn_buffer_reads={}
+s=rn({path='src/fixture.rs', start_line=1, end_line=3})
+ls=rn_split(s)
+test(ls[2]=='Lines 1-3 of 5 (1-based)' and ls[3]=='Origin: modified Neovim buffer'
+  and ls[5]=='1 | BUFFER-FIRST' and ls[6]=='2 |     buffer second  '
+  and ls[7]=='3 |    ', 'loaded buffer (unsaved changes) preferred over disk, origin reported')
+test(#rn_buffer_reads==1 and rn_buffer_reads[1]=='30' and #rn_disk_reads==0, 'buffer preference never reads disk')
+-- Unchanged loaded buffer: same preference, distinct origin label.
+rn_buf30_changed=false; rn_disk_reads={}; rn_buffer_reads={}
+s=rn({path='src/fixture.rs', start_line=1, end_line=2})
+ls=rn_split(s)
+test(ls[3]=='Origin: Neovim buffer' and ls[5]=='1 | BUFFER-FIRST'
+  and #rn_buffer_reads==1 and #rn_disk_reads==0, 'unchanged loaded buffer reports Neovim buffer, not modified')
+rn_buf30_loaded=nil; rn_buf30_changed=nil; rn_buffer=nil
+-- EOF clamping and start beyond EOF.
+s=rn({path='src/fixture.rs', start_line=11, end_line=999})
+ls=rn_split(s)
+test(ls[2]=='Lines 11-12 of 12 (1-based)' and ls[5]=='11 | æ unicode' and ls[6]=='12 | last'
+  and ls[7]==nil, 'end_line beyond EOF is clamped and the actual range reported')
+s=rn({path='src/fixture.rs', start_line=99, end_line=100})
+test(s:find('Lines 99-100 of 12 (1-based)',1,true) and s:find('Start line beyond EOF',1,true)
+  and not s:find('fn example',1,true), 'start beyond EOF is explicit and returns no source')
+-- Empty file.
+s=rn({path='src/empty.rs', start_line=1, end_line=5})
+test(s:find('Lines 1-5 of 0 (1-based)',1,true) and s:find('Empty file',1,true), 'empty file reported explicitly')
+-- Invalid ranges: rejected without any source access.
+for _, bad in ipairs({
+  {start_line=0, end_line=1}, {start_line=1, end_line=0}, {start_line=-1, end_line=2},
+  {start_line=1.5, end_line=2}, {start_line=1, end_line=2.5}, {start_line=3, end_line=2},
+  {start_line='1', end_line=2}, {start_line=1}, {end_line=2},
+}) do
+  rn_disk_reads={}; rn_buffer_reads={}
+  local out=rn_raw('read_numbered', {path='src/fixture.rs', start_line=bad.start_line, end_line=bad.end_line})
+  test(out:find('Invalid range',1,true)~=nil, 'invalid range rejected (start='..tostring(bad.start_line)..', end='..tostring(bad.end_line)..')')
+  test(#rn_disk_reads==0 and (rn_buffer_reads==nil or #rn_buffer_reads==0), 'invalid range reads no source')
+end
+-- Output truncation: complete lines only, actual range and next unread line.
+rn_disk_reads={}
+s=rn({path='src/many.rs', start_line=1, end_line=5000})
+test(#s<=13500, 'truncation stays within the navigation output budget')
+ls=rn_split(s)
+local last_line=ls[#ls-1]
+local returned_last=tonumber((last_line:match('^(%d+) | line (%d+):') or ''):match('^(%d+)'))
+test(last_line:match('^%d+ | line %d+:')~=nil and returned_last~=nil and returned_last<5000
+  and ls[#ls]:find('next unread line is '..(returned_last+1),1,true)~=nil, 'truncation stops at a complete line and reports continuation')
+test(ls[2]:find('Lines 1-'..returned_last..' of 5000 (1-based)',1,true)~=nil, 'truncated header reports the actual returned range')
+test(not s:find('\nline %d+:') and not s:find('%[%d+ | line %d+: x'), 'no partial source line in truncated output')
+-- Oversized individual lines: no content leak, no loop, explicit notice.
+s=rn({path='src/bigline.rs', start_line=1, end_line=3})
+ls=rn_split(s)
+test(ls[5]=='1 | ok one' and ls[6]:find('[truncated: returned lines 1-1; next unread line is 2]',1,true)~=nil
+  and not s:find('yyy',1,true), 'oversized middle line stops the range without partial content')
+s=rn({path='src/bigline.rs', start_line=2, end_line=2})
+test(s:find('[line 2 too large',1,true) and s:find('no lines returned',1,true)
+  and s:find('next unread line is 2',1,true) and not s:find('yyy',1,true), 'oversized first line is explicit and does not loop')
+-- Authorization: refused paths never read source. Reset read tracking
+-- before each case so absence is proven, not just the error message.
+local function rn_refused(path, why)
+  rn_disk_reads={}; rn_buffer_reads={}
+  local out=rn({path=path, start_line=1, end_line=1})
+  test(out:find(why,1,true)~=nil, 'read_numbered refuses '..path)
+  test(#rn_disk_reads==0 and (rn_buffer_reads==nil or #rn_buffer_reads==0), 'refused path reads no source: '..path)
+end
+rn_buf30_loaded=nil
+rn_refused('../a.rs', 'refused')
+rn_refused('/etc/passwd', 'refused')
+rn_refused('src/../a.rs', 'refused')
+rn_refused('link/a.rs', 'refused')
+rn_refused('.env', 'refused')
+rn_refused('src/secret.rs', 'refused')
+rn_refused('src/blocked.rs', 'refused')
+rn_refused('./src/a.rs', 'refused')
+rn_refused('src//a.rs', 'refused')
+rn_refused('src/esc/x.rs', 'refused')
+rn_refused('../m2/secret.txt', 'refused')
+deny=true
+rn_disk_reads={}; rn_buffer_reads={}
+local denied=rn({path='src/a.rs', start_line=1, end_line=1})
+test(denied:find('refused',1,true)~=nil and #rn_disk_reads==0
+  and (rn_buffer_reads==nil or #rn_buffer_reads==0), 'policy denial refuses without reading')
+deny=false
+-- Non-Glimmer execution refusal and project-change rejection.
+chat.adapter.name='openai'
+test(rn_raw('read_numbered', {path='src/fixture.rs', start_line=1, end_line=1}):find('restricted',1,true)~=nil, 'non-Glimmer read_numbered refused')
+chat.adapter.name='glimmer'
+wd='/home/jon'
+test(rn_raw('read_numbered', {path='src/fixture.rs', start_line=1, end_line=1}):find('new Glimmer',1,true)~=nil, 'read_numbered requires the bound project root')
+wd=root
+-- Example output from a regression fixture, delivered through the
+-- tool output path (run() asserts delivery and returns the content).
+rn_buf30_loaded=nil; rn_buffer=nil
+local example=rn({path='src/fixture.rs', start_line=1, end_line=5})
+test(example:find('Source: src/fixture.rs',1,true) and example:find('Lines 1-5 of 12 (1-based)',1,true)
+  and example:find('1 | fn example() {',1,true) and example:find('2 |     let value = 42;',1,true)
+  and example:find('3 | ',1,true) and example:find('4 |     println!("{}", value);',1,true)
+  and example:find('5 | }',1,true), 'delivered example output matches the numbered fixture')
 print(count..' assertions passed with mocked Neovim, LSP, Cargo, Tree-sitter, policy and v19 tool callbacks.')

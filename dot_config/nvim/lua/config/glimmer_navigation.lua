@@ -174,6 +174,10 @@ end
 -- Common utilities
 -----------------------------------------------------------------------
 
+-- Shared navigation output budget, applied by execute() and by
+-- read_numbered (which truncates on complete line boundaries first).
+local NAV_OUTPUT_LIMIT = 13500
+
 local function shorten(s, n)
   if #s <= n then
     return s
@@ -241,6 +245,135 @@ local function source(ctx, rel)
     rows = rows,
     buf = buf,
   }
+end
+
+-- Report where the source came from, using the actual
+-- modified state of the buffer that supplied it. An
+-- unchanged loaded buffer is not a modified buffer, and
+-- no new buffer is loaded solely to determine this.
+local function origin_of(doc)
+  if not doc.buf then
+    return 'disk file'
+  end
+
+  return vim.api.nvim_buf_is_changed(doc.buf) and 'modified Neovim buffer' or 'Neovim buffer'
+end
+
+-----------------------------------------------------------------------
+-- Numbered source reads
+-----------------------------------------------------------------------
+
+-- Accept only genuine integers. CodeCompanion JSON may deliver
+-- numbers as Lua integers or floats; strings, booleans and NaN
+-- are rejected rather than coerced.
+local function line_number(value)
+  if type(value) == 'number' and value == math.floor(value) and value > 0 and value < 10000000 then
+    return math.floor(value)
+  end
+end
+
+local function read_numbered(ctx, args)
+  local start = line_number(args.start_line)
+  local stop = line_number(args.end_line)
+
+  if not start or not stop or stop < start then
+    return 'Invalid range. Supply positive 1-based integer start_line and end_line with end_line >= start_line.'
+  end
+
+  -- Validate the range before any source access: rejected requests
+  -- must not read buffers or disk. source() then applies the same
+  -- read-file approval, containment, sensitive-file, symlink and
+  -- size protections as every other navigation read, and never
+  -- initializes a language server.
+  local doc, why = source(ctx, args.path)
+
+  if not doc then
+    return why
+  end
+
+  local total = #doc.rows
+
+  if total == 0 then
+    return 'Source: ' .. doc.rel .. '\nLines ' .. start .. '-' .. stop .. ' of 0 (1-based)\nOrigin: ' .. origin_of(doc) .. '\n\nNo lines. Empty file.'
+  end
+
+  if start > total then
+    return 'Source: ' .. doc.rel .. '\nLines ' .. start .. '-' .. stop .. ' of ' .. total .. ' (1-based)\nOrigin: ' .. origin_of(doc) .. '\n\nStart line beyond EOF. Last line is ' .. total .. '.'
+  end
+
+  local last = math.min(stop, total)
+  local origin = origin_of(doc)
+
+  -- Build the header and line body within the navigation output
+  -- budget, counting as we go so oversized ranges are never
+  -- materialized in full. Headers are never truncated.
+  local out = {
+    'Source: ' .. doc.rel,
+    'Lines ' .. start .. '-' .. last .. ' of ' .. total .. ' (1-based)',
+    'Origin: ' .. origin,
+    '',
+  }
+
+  local used = 0
+  for _, line in ipairs(out) do
+    used = used + #line + 1
+  end
+
+  local returned_last = start - 1
+  local truncated = false
+
+  -- Reserve space for the continuation notice before emitting any
+  -- line, so the notice itself is never cut by execute()'s shorten().
+  local notice_template = '[truncated: returned lines ' .. start .. '-' .. tostring(last) .. '; next unread line is ' .. tostring(last + 1) .. ']'
+  local reserve = #notice_template + 1
+
+  local i = start
+  while i <= last do
+    local prefix = i .. ' | '
+    local body = doc.rows[i]
+
+    if #prefix + #body + 1 > NAV_OUTPUT_LIMIT - used - reserve then
+      -- A line that would exceed the budget is not partially shown.
+      -- If it is the first line, report its size instead of content
+      -- so the failure is explicit; later lines simply stop here.
+      if returned_last == start - 1 then
+        local notice_line = prefix .. '[line ' .. i .. ' too large to display (' .. #body .. ' bytes)]'
+
+        if #notice_line + 1 <= NAV_OUTPUT_LIMIT - used - reserve then
+          out[#out + 1] = notice_line
+        end
+      end
+
+      truncated = true
+      break
+    end
+
+    out[#out + 1] = prefix .. body
+    used = used + #prefix + #body + 1
+    returned_last = i
+    i = i + 1
+  end
+
+  if returned_last < last then
+    truncated = true
+  end
+
+  -- The header reports the actual returned range, not the request.
+  if truncated and returned_last >= start then
+    out[2] = 'Lines ' .. start .. '-' .. returned_last .. ' of ' .. total .. ' (1-based)'
+  end
+
+  if truncated then
+    local next_line = returned_last + 1
+
+    if returned_last < start then
+      out[#out + 1] = '[truncated: no lines returned; next unread line is ' .. next_line .. ']'
+    else
+      out[#out + 1] = '[truncated: returned lines ' .. start .. '-' .. returned_last .. '; next unread line is ' .. next_line .. ']'
+    end
+  end
+
+  return table.concat(out, '\n')
 end
 
 -----------------------------------------------------------------------
@@ -1180,6 +1313,16 @@ local line_arg = {
   description = 'One-based source line.',
 }
 
+local start_line_arg = {
+  type = 'integer',
+  description = 'Required 1-based inclusive first source line. Line numbers are 1-based; line 1 is the first line of the file.',
+}
+
+local end_line_arg = {
+  type = 'integer',
+  description = 'Required 1-based inclusive last source line. Line numbers are 1-based; end_line is inclusive and must be >= start_line.',
+}
+
 local start_arg = {
   type = 'integer',
   description = 'One-based first item of page, default 1.',
@@ -1271,6 +1414,24 @@ local definitions = {
     },
   },
 
+  read_numbered = {
+    description = 'Read exact source lines with deterministic 1-based line numbers for citations and targeted inspection, without an LSP server or Tree-sitter parser. Line numbers are 1-based and both start_line and end_line are inclusive. Output shows "Source", the actual returned range and total line count, and the origin (disk file, Neovim buffer, or modified Neovim buffer). Number prefixes are presentation metadata only and are not part of the source text. Prefers loaded Neovim buffers including unsaved changes; otherwise reads the approved disk source. end_line beyond EOF is clamped and the actual returned range is reported. Works across text-based programming languages.',
+
+    run = read_numbered,
+
+    properties = {
+      path = path_arg,
+      start_line = start_line_arg,
+      end_line = end_line_arg,
+    },
+
+    required = {
+      'path',
+      'start_line',
+      'end_line',
+    },
+  },
+
   cargo_workspace = {
     description = 'Ask to run cargo metadata --frozen --no-deps --format-version 1 for this project Cargo.toml. Return actual member names and manifest paths.',
 
@@ -1290,6 +1451,7 @@ local nav_names = {
   'project_map',
   'rust_structure',
   'code_nav',
+  'read_numbered',
   'cargo_workspace',
 }
 
@@ -1426,6 +1588,12 @@ local function definition(name)
 
   local approval = name == 'cargo_workspace'
 
+  if name == 'read_numbered' then
+    -- Source content uses the same read_file approval as every other
+    -- navigation read (enforced again inside source()/ctx.file()).
+    approval = true
+  end
+
   if name == 'code_nav' then
     -- Hover can include documentation from external dependencies.
     approval = function(tool)
@@ -1516,6 +1684,11 @@ local function definition(name)
                 .. ' in this trusted project?'
             end
 
+            if name == 'read_numbered' then
+              return 'Allow read_numbered for ' .. vim.inspect((self.args or {}).path)
+                .. ' lines ' .. vim.inspect((self.args or {}).start_line) .. '-' .. vim.inspect((self.args or {}).end_line) .. '?'
+            end
+
             return 'Allow ' .. name .. ' for ' .. vim.inspect(self.args or {}) .. '?'
           end,
         },
@@ -1552,6 +1725,8 @@ end
 function M.brief()
   local lines = {
     'When the navigate tools are attached, use project_map for layout, rust_structure for Rust items and bodies, and code_nav for semantic resolution.',
+
+    'For targeted source inspection and exact source citations, prefer read_numbered: it returns deterministic 1-based line numbers for a requested inclusive range. Code navigation provides semantic locations; read_numbered provides the exact source text at those lines. Number prefixes are presentation metadata only and are not part of the source text; never copy them into edits. When exact unnumbered source is needed for editing, obtain it separately and account for unsaved buffer differences. Never estimate exact source locations when direct numbered evidence is unavailable.',
 
     'Use relative paths. Navigation lines are 1-based. Start with outlines, then inspect specific symbols. Distinguish trait defaults from concrete implementations.',
 
