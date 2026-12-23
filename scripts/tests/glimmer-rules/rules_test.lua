@@ -143,8 +143,25 @@ local ok_all, err_all = xpcall(function()
     'context editing clears the old tool result, keeps the current one, and does not compact')
 
   -- :Glimmer command, aliases and the health check.
-  check(table.concat(vim.fn.getcompletion('Glimmer ', 'cmdline'), ',') == 'stats,clear,nav,prompt,output,health'
+  check(table.concat(vim.fn.getcompletion('Glimmer ', 'cmdline'), ',') == 'stats,clear,reasoning,nav,prompt,output,health'
     and table.concat(vim.fn.getcompletion('Glimmer st', 'cmdline'), ',') == 'stats', ':Glimmer completes its subcommands')
+  check(table.concat(vim.fn.getcompletion('Glimmer reasoning ', 'cmdline'), ',') == 'low,medium,high,xhigh,default'
+    and table.concat(vim.fn.getcompletion('Glimmer reasoning h', 'cmdline'), ',') == 'high', ':Glimmer reasoning completes the levels')
+  do
+    local said = {}
+    local real = print
+    print = function(...) said[#said + 1] = table.concat({ ... }, ' ') end
+    vim.cmd 'Glimmer reasoning medium'
+    local set_ok = vim.g.glimmer_reasoning_effort == 'medium' and said[#said]:find('medium', 1, true)
+    vim.cmd 'Glimmer reasoning bogus'
+    local bogus_ok = vim.g.glimmer_reasoning_effort == 'medium' and said[#said]:find('Usage', 1, true)
+    vim.cmd 'Glimmer reasoning'
+    local show_ok = said[#said]:find('medium', 1, true)
+    vim.cmd 'Glimmer reasoning default'
+    local reset_ok = vim.g.glimmer_reasoning_effort == nil and said[#said]:find('template default', 1, true)
+    print = real
+    check(set_ok and bogus_ok and show_ok and reset_ok, ':Glimmer reasoning sets, shows, rejects unknown levels and resets', vim.inspect(said))
+  end
   local aliases_ok = true
   for _, name in ipairs { 'GlimmerStats', 'GlimmerStatsClear', 'GlimmerNavCheck', 'GlimmerPromptCheck', 'GlimmerOutputCheck' } do
     aliases_ok = aliases_ok and vim.fn.exists(':' .. name) == 2
@@ -167,7 +184,8 @@ local ok_all, err_all = xpcall(function()
   say('--- :checkhealth config.glimmer ---\n' .. htext .. '\n---')
   check(htext:find('Navigation tools registered', 1, true) and htext:find('context budget 80000', 1, true)
     and htext:find('adapter-aware', 1, true) and htext:find('Glimmer instructions are included', 1, true)
-    and htext:find('rg: grep_numbered', 1, true) and htext:find('glimmer.md', 1, true), ':checkhealth config.glimmer reports the integration')
+    and htext:find('rg: grep_numbered', 1, true) and htext:find('glimmer.md', 1, true)
+    and htext:find('Reasoning effort: template default', 1, true), ':checkhealth config.glimmer reports the integration')
   check(not htext:find('ERROR', 1, true), ':checkhealth config.glimmer reports no errors')
   vim.cmd 'tabclose'
   local health = require 'config.glimmer.health'

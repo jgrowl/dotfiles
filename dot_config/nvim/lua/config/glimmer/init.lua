@@ -55,6 +55,16 @@ M.READ_FILE_LIMIT = 16 * 1024
 -- vim.g.glimmer_auto_continue = false turns it off.
 M.AUTO_CONTINUE_MAX = 2
 
+-- Reasoning effort sent with each Glimmer request as the OpenAI
+-- `reasoning_effort` field. Muse-Glimmer's chat template accepts these
+-- levels, defaults to xhigh, and turns the level into a "Reasoning
+-- strength" line (8, 32, 256, 512) in the system prompt; llama.cpp
+-- rejects any other value. In measured benchmark runs reasoning was
+-- about 70% of generated tokens. Unset sends nothing, so the template
+-- default applies. Set with :Glimmer reasoning or
+-- vim.g.glimmer_reasoning_effort.
+M.REASONING_EFFORTS = { 'low', 'medium', 'high', 'xhigh' }
+
 M.CONTINUE_PROMPT =
   'Continue the task. Your last response ended without [TASK_COMPLETE] or [TASK_BLOCKED], so work remains: carry out the next step now, using tools. When every requested item is done, give the final answer ending with [TASK_COMPLETE]; if you need input from me, explain and end with [TASK_BLOCKED].'
 
@@ -64,6 +74,41 @@ M.is_glimmer = navigation.allowed_adapter
 -----------------------------------------------------------------------
 -- Adapter
 -----------------------------------------------------------------------
+
+---The reasoning effort to send, or nil for the template default.
+---Invalid settings are ignored (the server would reject them).
+---@return string|nil
+function M.reasoning_effort()
+  local value = vim.g.glimmer_reasoning_effort
+
+  if type(value) == 'string' and vim.tbl_contains(M.REASONING_EFFORTS, value) then
+    return value
+  end
+
+  return nil
+end
+
+---Wrap the adapter's parameter handler so each request carries the
+---current reasoning effort; read at request time, so a change applies
+---to the next request of every open chat.
+local function add_reasoning_effort(adapter)
+  local handlers = adapter.handlers
+  local original = handlers.form_parameters
+
+  handlers.form_parameters = function(self, params, messages)
+    if original then
+      params = original(self, params, messages)
+    end
+
+    local effort = M.reasoning_effort()
+
+    if effort then
+      params = vim.tbl_extend('force', params or {}, { reasoning_effort = effort })
+    end
+
+    return params
+  end
+end
 
 function M.adapter()
   local adapter = require('codecompanion.adapters').extend('openai_compatible', {
@@ -114,7 +159,11 @@ function M.adapter()
   -- (idempotent). The handler wraps the actions of the default
   -- Client:request exactly once and restores the hook even on
   -- error; only Glimmer adapters carry it.
-  require('config.glimmer_instrumentation').install_request_handler(adapter)
+  local instrumentation = require 'config.glimmer_instrumentation'
+
+  instrumentation.install_request_handler(adapter)
+  instrumentation.effort_provider = M.reasoning_effort
+  add_reasoning_effort(adapter)
 
   return adapter
 end
@@ -603,8 +652,29 @@ local function clear_stats()
   print(string.format('Cleared %d request statistic(s) for this chat.', removed))
 end
 
+local function reasoning(arg)
+  local levels = table.concat(M.REASONING_EFFORTS, '|')
+
+  if arg == 'default' then
+    vim.g.glimmer_reasoning_effort = nil
+  elseif vim.tbl_contains(M.REASONING_EFFORTS, arg) then
+    vim.g.glimmer_reasoning_effort = arg
+  elseif arg ~= '' then
+    print(string.format('Usage: :Glimmer reasoning [%s|default]', levels))
+    return
+  end
+
+  local effort = M.reasoning_effort()
+
+  print(
+    effort and string.format('Glimmer reasoning effort: %s (applies to the next request).', effort)
+      or 'Glimmer reasoning effort: template default (xhigh); nothing is sent.'
+  )
+end
+
 local subcommands = {
   stats = { run = show_stats, desc = 'request and tool statistics for this chat' },
+  reasoning = { run = reasoning, desc = 'show or set the reasoning effort (low|medium|high|xhigh|default)' },
   clear = { run = clear_stats, desc = 'clear statistics for this chat' },
 
   nav = {
@@ -625,13 +695,13 @@ local subcommands = {
   },
 }
 
-local subcommand_order = { 'stats', 'clear', 'nav', 'prompt', 'output', 'health' }
+local subcommand_order = { 'stats', 'clear', 'reasoning', 'nav', 'prompt', 'output', 'health' }
 
 local function usage()
   local lines = { 'Usage: :Glimmer {subcommand}' }
 
   for _, name in ipairs(subcommand_order) do
-    lines[#lines + 1] = string.format('  %-7s %s', name, subcommands[name].desc)
+    lines[#lines + 1] = string.format('  %-9s %s', name, subcommands[name].desc)
   end
 
   print(table.concat(lines, '\n'))
@@ -653,20 +723,26 @@ end
 
 ---Completion for :Glimmer: subcommand names for the first argument.
 function M.complete(arglead, cmdline)
-  if not cmdline:match '^%s*Glimmer!?%s+%S*$' then
+  local candidates
+
+  if cmdline:match '^%s*Glimmer!?%s+%S*$' then
+    candidates = subcommand_order
+  elseif cmdline:match '^%s*Glimmer!?%s+reasoning%s+%S*$' then
+    candidates = vim.list_extend(vim.list_slice(M.REASONING_EFFORTS), { 'default' })
+  else
     return {}
   end
 
   return vim.tbl_filter(function(name)
     return name:sub(1, #arglead) == arglead
-  end, subcommand_order)
+  end, candidates)
 end
 
 local function define_commands()
   vim.api.nvim_create_user_command('Glimmer', function(cmd)
     M.command(cmd.args)
   end, {
-    desc = 'Glimmer: stats, clear, nav, prompt, output, health',
+    desc = 'Glimmer: stats, clear, reasoning, nav, prompt, output, health',
     nargs = '*',
     complete = M.complete,
     force = true,

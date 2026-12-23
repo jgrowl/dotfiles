@@ -75,6 +75,7 @@ local function usage_chunk(prompt, cached, generated)
   })
 end
 
+-- Returns the last user prompt and the body's reasoning_effort field.
 local function last_user_prompt(request_opts)
   local ok, lines = pcall(vim.fn.readfile, request_opts.body_file)
   if not ok then
@@ -87,15 +88,15 @@ local function last_user_prompt(request_opts)
   for i = #decoded.messages, 1, -1 do
     local m = decoded.messages[i]
     if m.role == 'user' and type(m.content) == 'string' then
-      return m.content
+      return m.content, decoded.reasoning_effort
     end
   end
 end
 
 local function fake_post(request_opts)
-  local prompt = last_user_prompt(request_opts)
+  local prompt, effort = last_user_prompt(request_opts)
   local script = transport.scripts[prompt]
-  transport.calls[#transport.calls + 1] = { prompt = prompt, url = request_opts.url }
+  transport.calls[#transport.calls + 1] = { prompt = prompt, url = request_opts.url, effort = effort }
   local state = { cancelled = false }
   local job = {
     args = { 'fake-transport' },
@@ -231,6 +232,8 @@ local r = recs[1] or {}
 test(r.status == 'success' and r.prompt_tokens == 1204 and r.cached_prompt_tokens == 980 and r.generated_tokens == 312,
   'source-factory record has success + tokens')
 test(r.finish_reason == 'stop', 'source-factory record has finish reason')
+test(transport.calls[1].effort == nil and r.reasoning_effort == 'default',
+  'unset reasoning effort sends no reasoning_effort and records the template default')
 
 -- :GlimmerStats, executed against the current (glimmer) buffer, opens
 -- the report in a scratch buffer below (long reports overflow messages).
@@ -304,12 +307,34 @@ test(cont_text:find('Your last response ended without', 1, true) ~= nil and cont
   'the follow-up and the final reply are visible in the chat buffer')
 test(#transport.calls == before_calls + 2, 'earlier tool-free chats in this file were not continued')
 
+-- Reasoning effort: set at runtime, read when each request body is built.
+transport.scripts['SOURCE-EFFORT-1'] = transport.scripts['SOURCE-GLIMMER-1']
+vim.g.glimmer_reasoning_effort = 'low'
+local effort_chat = cc.chat({ params = { adapter = 'glimmer' }, user_prompt = 'SOURCE-EFFORT-1', auto_submit = true })
+test(wait_completed(effort_chat), 'reasoning-effort request completed')
+local effort_call = transport.calls[#transport.calls]
+local effort_rec = stats.recent(effort_chat.bufnr)[1] or {}
+test(effort_call.prompt == 'SOURCE-EFFORT-1' and effort_call.effort == 'low', 'the request body carries reasoning_effort = low')
+test(effort_rec.reasoning_effort == 'low', 'the statistics record the effort the request was sent with')
+vim.api.nvim_set_current_buf(effort_chat.bufnr)
+vim.cmd 'Glimmer stats'
+local effort_report = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+vim.cmd 'close'
+test(effort_report:find('effort=low', 1, true) ~= nil, ':Glimmer stats shows the effort per request')
+vim.g.glimmer_reasoning_effort = 'max'
+local invalid_body = require('codecompanion.http').merge_body(effort_chat.adapter, { messages = {} })
+test(invalid_body.reasoning_effort == nil, 'an unsupported level is not sent (the server would reject it)')
+vim.g.glimmer_reasoning_effort = 'low'
+
 -- Non-Glimmer adapter (ollama from the source spec): no handler, no records.
 local plain = cc.chat({ params = { adapter = 'ollama' }, user_prompt = 'SOURCE-PLAIN-1', auto_submit = true })
 assert(type(plain) == 'table', 'ollama chat created from source spec')
 test(wait_completed(plain), 'ollama request completed')
 test(plain.adapter.opts.request == nil, 'ollama adapter carries no request handler')
 test(#stats.recent(plain.bufnr) == 0, 'no statistics recorded for ollama')
+test(transport.calls[#transport.calls].prompt == 'SOURCE-PLAIN-1' and transport.calls[#transport.calls].effort == nil,
+  'other adapters never send the Glimmer reasoning effort')
+vim.g.glimmer_reasoning_effort = nil
 
 -- ---------------------------------------------------------------------
 

@@ -75,6 +75,11 @@
 
 local M = {}
 
+---Optional function returning the reasoning effort the next request is
+---sent with (nil for the template default); set by the Glimmer adapter.
+---@type nil|fun(): string|nil
+M.effort_provider = nil
+
 local STATUS_SUCCESS = 'success'
 local STATUS_ERROR = 'error'
 local STATUS_CANCELLED = 'cancelled'
@@ -533,6 +538,10 @@ local function finalize(state, status, data)
     entry.request_id = state.request_id
   end
 
+  if state.reasoning_effort then
+    entry.reasoning_effort = state.reasoning_effort
+  end
+
   if state.streaming_chunks > 0 then
     entry.streaming_chunks = state.streaming_chunks
   end
@@ -722,6 +731,15 @@ function M.request_handler(self, payload, actions, opts)
     state.request_id = opts.id
   end
 
+  -- The reasoning effort this request is sent with (the Glimmer
+  -- adapter adds it while building the body), so runs at different
+  -- levels can be compared. nil means the template default.
+  if type(M.effort_provider) == 'function' then
+    local ok, effort = pcall(M.effort_provider)
+
+    state.reasoning_effort = ok and type(effort) == 'string' and effort or 'default'
+  end
+
   local is_streaming = self.adapter and self.adapter.opts and self.adapter.opts.stream
 
   local wrapped_actions = {
@@ -898,10 +916,11 @@ function M.format_report(chat)
     end
 
     lines[#lines + 1] = string.format(
-      '#%d id=%s status=%s prompt=%s cached=%s (%s%%) uncached=%s generated=%s duration=%sms prompt_processing=%sms (%s tok/s) generation=%sms (%s tok/s) end_to_end_tok/s=%s output_chars=answer:%s/reasoning:%s/tool_args:%s reasoning_tokens≈%s finish=%s chunks=%s/%s tool_call_deltas=%s',
+      '#%d id=%s status=%s effort=%s prompt=%s cached=%s (%s%%) uncached=%s generated=%s duration=%sms prompt_processing=%sms (%s tok/s) generation=%sms (%s tok/s) end_to_end_tok/s=%s output_chars=answer:%s/reasoning:%s/tool_args:%s reasoning_tokens≈%s finish=%s chunks=%s/%s tool_call_deltas=%s',
       i,
       record.request_id or '-',
       record.status or '-',
+      record.reasoning_effort or '-',
       num(record.prompt_tokens, '%d'),
       num(record.cached_prompt_tokens, '%d'),
       num(record.cached_percent),

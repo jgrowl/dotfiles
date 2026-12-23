@@ -42,6 +42,41 @@ local function check_codecompanion()
   end
 end
 
+---Build a request body offline (no request is sent) with a temporary
+---effort to prove the adapter hook still reaches the body; a changed
+---CodeCompanion handler format would silently drop it.
+local function check_reasoning_effort(glimmer, adapter)
+  local setting = vim.g.glimmer_reasoning_effort
+  local ok_http, http = pcall(require, 'codecompanion.http')
+  local probe = 'high'
+
+  vim.g.glimmer_reasoning_effort = probe
+
+  local ok, body = pcall(function()
+    return http.merge_body(adapter, { messages = {} })
+  end)
+
+  vim.g.glimmer_reasoning_effort = setting
+
+  if not (ok_http and ok and type(body) == 'table' and body.reasoning_effort == probe) then
+    vim.health.error('Glimmer requests do not carry reasoning_effort; :Glimmer reasoning has no effect.', {
+      'The adapter parameter hook in config/glimmer/init.lua may need updating for this CodeCompanion version.',
+    })
+    return
+  end
+
+  local effort = glimmer.reasoning_effort()
+
+  if setting ~= nil and effort == nil then
+    vim.health.warn(
+      'vim.g.glimmer_reasoning_effort = ' .. vim.inspect(setting) .. ' is not a supported level and is ignored.',
+      { 'Use one of: ' .. table.concat(glimmer.REASONING_EFFORTS, ', ') }
+    )
+  else
+    vim.health.ok('Reasoning effort: ' .. (effort or 'template default (xhigh)') .. '; set with :Glimmer reasoning')
+  end
+end
+
 local function check_integration()
   vim.health.start 'Glimmer integration (this session)'
 
@@ -73,6 +108,10 @@ local function check_integration()
       vim.health.ok(string.format('Glimmer adapter: context budget %d tokens, send limit %d', meta.context_window, meta.max_prompt_tokens or 0))
     else
       vim.health.error 'The Glimmer adapter has no context budget; context management will not run.'
+    end
+
+    if ok and adapter then
+      check_reasoning_effort(glimmer, adapter)
     end
   else
     vim.health.error 'No Glimmer adapter is configured.'

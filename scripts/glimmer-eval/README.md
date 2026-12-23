@@ -53,3 +53,18 @@ Use the same steps for every run so results are comparable:
 7. Record: revision, the `Totals:` and `Tools:` lines, the checker summary
    line and anchored accuracy, the per-question grades, and whether the
    answer ended with an unexecuted "next step" announcement.
+
+## Comparing reasoning effort
+
+Muse-Glimmer's chat template accepts a `reasoning_effort` of `low`,
+`medium`, `high` or `xhigh` and defaults to `xhigh`. In run 5 of the
+protocol above, reasoning was about 70% of the generated tokens.
+`:Glimmer reasoning {level|default}` sets the level for the next request of
+every open Glimmer chat. `:Glimmer stats` shows the level each request was
+sent with (`effort=`, where `default` means nothing was sent).
+
+To compare levels, set the level before step 2 and repeat the protocol at
+least twice per level, since results vary between runs at temperature 1.0.
+Compare correctness, citation accuracy, generated tokens and duration. Make a
+level the default only if accuracy holds, by setting
+`vim.g.glimmer_reasoning_effort` in the Neovim config.

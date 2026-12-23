@@ -259,6 +259,11 @@ local function apply(entry, record)
     record.status = value
   end
 
+  value = bounded_string(entry.reasoning_effort, MAX_TEXT_BYTES)
+  if value ~= nil then
+    record.reasoning_effort = value
+  end
+
   derive(record)
 
   return record
