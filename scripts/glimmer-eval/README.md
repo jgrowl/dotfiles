@@ -69,20 +69,27 @@ runs at temperature 1.0, and compare correctness, citation accuracy,
 generated tokens and duration.
 
 Results on 2026-12-23 (`stats-trace`, two unattended runs per level,
-revision `05e022e`):
+revision `05e022e`, each scored against the revision it ran on):
 
 | Level | Correct | Exact citations | Duration | Generated tokens |
 |---|---|---|---|---|
 | xhigh | 6/6, 6/6 | 94%, 92% | 103 s, 134 s | 8.2k, 10.7k |
-| high | 6/6, 6/6 | 92%, 84% | 82 s, 93 s | 6.3k, 6.9k |
-| medium | 6/6, 6/6 | 58%, 77% | 62 s, 43 s | 4.3k, 3.0k |
-| low | 6/6, 6/6 | 3 citations, 75% | 50 s, 48 s | 3.5k, 3.6k |
+| high | 6/6, 6/6 | 92%, 91% | 82 s, 93 s | 6.3k, 6.9k |
+| medium | 6/6, 6/6 | 54%, 77% | 62 s, 43 s | 4.3k, 3.0k |
+| low | 6/6, 6/6 | 96%, 75% | 50 s, 48 s | 3.5k, 3.6k |
 
-`high` kept xhigh's accuracy; its misses were within a few lines.
-`medium` and `low` misplaced more citations, some by 17 to 48 lines, and
-followed the citation format less reliably. One `low` run put its
-citations after code blocks, where the checker found only three. Hence the
-`high` default.
+`high` kept xhigh's accuracy in 25-35% less time. `medium` and `low` were
+faster but less consistent, with some citations 17 to 48 lines away. Hence
+the `high` default.
+
+After `read_file` results were numbered 1-based in Glimmer chats
+(`56b11d3`), three `high` runs took 6-7 requests and 10-12 tool calls,
+down from 8-16 and 15-28, with similar duration (87-94 s) and citations
+(97%, 76%, 98% exact).
+
+Citations are checked against the working tree, so re-score a saved
+answer against the revision it ran on (`meta.txt`), for example from a
+`git worktree` of that revision.
 
 ## Unattended runs
 

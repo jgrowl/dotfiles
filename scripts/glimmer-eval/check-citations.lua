@@ -167,10 +167,60 @@ local function citations_in(line)
   return found
 end
 
+---Inline code spans (CommonMark): a run of N backticks up to the next run
+---of exactly N. One leading and trailing space is stripped, and a span
+---written as `` `code` `` (backticks quoted inside) yields the code.
+local function code_spans(line)
+  local spans, pos = {}, 1
+
+  while true do
+    local s, e = line:find('`+', pos)
+
+    if not s then
+      break
+    end
+
+    local n, search, close_s, close_e = e - s + 1, e + 1, nil, nil
+
+    while true do
+      local a, b = line:find('`+', search)
+
+      if not a then
+        break
+      end
+
+      if b - a + 1 == n then
+        close_s, close_e = a, b
+        break
+      end
+
+      search = b + 1
+    end
+
+    if not close_s then
+      -- An unmatched run is literal text.
+      pos = e + 1
+    else
+      local text = line:sub(e + 1, close_s - 1)
+
+      if text:match '^ .* $' and text:match '%S' then
+        text = text:sub(2, -2)
+      end
+
+      local inner = text:match '^`([^`]*)`$'
+
+      spans[#spans + 1] = inner or text
+      pos = close_e + 1
+    end
+  end
+
+  return spans
+end
+
 local function anchors_for(lines, i, cite_texts)
   local anchors = {}
 
-  for span in lines[i]:gmatch '`([^`]+)`' do
+  for _, span in ipairs(code_spans(lines[i])) do
     local text = squash(span)
     local is_cite = false
 

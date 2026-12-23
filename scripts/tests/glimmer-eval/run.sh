@@ -86,11 +86,13 @@ if ! diff -u "$tmp/expected.txt" "$tmp/actual.txt"; then
   status=1
 fi
 
-printf '# Clean\nSee `M.MAX_PER_CHAT = 50` at lua/config/stats.lua:4.\n' > "$tmp/clean.md"
+# The second line quotes code in a double-backtick span with prose
+# between spans; only the code is an anchor.
+printf '# Clean\nSee `M.MAX_PER_CHAT = 50` at lua/config/stats.lua:4.\n- `lua/config/stats.lua:6` — `` `function M.record(chat, entry)` `` records a request for the chat.\n' > "$tmp/clean.md"
 (cd "$tmp" && nvim --headless --clean -l "$checker" "$tmp/clean.md" "$proj" > "$tmp/clean.txt" 2>&1)
 rc=$?
 
-if ((rc != 0)) || ! grep -qx 'citations=1 ok=1 in_range=0 offset=0 anchor_miss=0 out_of_range=0 unresolved=0' "$tmp/clean.txt"; then
+if ((rc != 0)) || ! grep -qx 'citations=2 ok=2 in_range=0 offset=0 anchor_miss=0 out_of_range=0 unresolved=0' "$tmp/clean.txt"; then
   echo "FAIL  clean answer: exit $rc"
   cat "$tmp/clean.txt"
   status=1
