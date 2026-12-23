@@ -29,6 +29,8 @@ if ! curl -s -o /dev/null -m 5 http://127.0.0.1:18080/health; then
 fi
 
 base=${XDG_STATE_HOME:-$HOME/.local/state}/glimmer-bench
+proj=
+trap '[ -n "$proj" ] && rm -rf "$proj"' EXIT
 stamp=$(date +%Y%m%d-%H%M%S)
 status=0
 
@@ -112,10 +114,11 @@ EOF
     printf '   FAIL: %s\n' "${checks[@]}"
     status=1
   fi
-  grep -c 'edit_file .*: accepted' "$out/run.log" | sed 's/^/   edit_file calls accepted: /'
+  echo "   edit_file approvals accepted: $(grep -c 'edit_file .*: accepted' "$out/run.log" || true)"
   grep -m1 '^Tools:' "$out/stats.txt" 2>/dev/null | cut -c1-200 || true
 
   rm -rf "$proj"
+  proj=
 done
 
 exit $status
