@@ -7,7 +7,9 @@
 -- cannot do more than the approval policy allows without asking. The one
 -- exception is opt-in for edit checks (GLIMMER_BENCH_ALLOW_EDIT=1, used by
 -- run-edit-check.sh in a throwaway project): edit_file on a path inside
--- the working directory is accepted.
+-- the working directory is accepted, and with GLIMMER_BENCH_ALLOW_CMD
+-- (run-impl-check.sh) run_command for exactly that command string, alone
+-- or followed by `2>&1`.
 --
 -- Environment: GLIMMER_BENCH_PROMPT (prompt file), GLIMMER_BENCH_OUT
 -- (existing output directory), GLIMMER_BENCH_LEVEL (reasoning effort or
@@ -82,7 +84,39 @@ local ok, err = xpcall(function()
     end
   end
 
-  approval_prompt.request = function(_, opts)
+  local allow_cmd = vim.env.GLIMMER_BENCH_ALLOW_CMD
+
+  ---The command of a pending run_command call, from the call's own
+  ---arguments in the chat history (not from the prompt text).
+  local function pending_cmd(chat, opts)
+    if opts.name ~= 'run_command' or not opts.call_id then
+      return nil
+    end
+
+    for i = #chat.messages, 1, -1 do
+      for _, call in ipairs((chat.messages[i].tools or {}).calls or {}) do
+        if (call.call_id or call.id) == opts.call_id then
+          local ok, args = pcall(vim.json.decode, call['function'] and call['function'].arguments or '')
+          return ok and type(args) == 'table' and args.cmd or nil
+        end
+      end
+    end
+  end
+
+  approval_prompt.request = function(chat, opts)
+    local cmd = pending_cmd(chat, opts)
+
+    if allow_cmd and (cmd == allow_cmd or cmd == allow_cmd .. ' 2>&1') then
+      say('approval prompt for run_command %s: accepted', cmd)
+
+      for _, choice in ipairs(opts.choices or {}) do
+        if choice.label == labels.accept then
+          vim.schedule(choice.callback)
+          return
+        end
+      end
+    end
+
     local path = edit_path(opts)
     local full = path and not path:find('..', 1, true) and vim.fs.normalize(vim.fn.fnamemodify(path, ':p'))
     local inside = full and full:sub(1, #cwd + 1) == cwd .. '/'
@@ -93,7 +127,7 @@ local ok, err = xpcall(function()
       say('approval prompt for edit_file %s: accepted', path)
     else
       rejected = rejected + 1
-      say('approval prompt for %s: rejected', tostring(opts.name or opts.title))
+      say('approval prompt for %s: rejected%s', tostring(opts.name or opts.title), cmd and (' (' .. cmd .. ')') or '')
     end
 
     for _, choice in ipairs(opts.choices or {}) do

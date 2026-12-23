@@ -145,3 +145,22 @@ Glimmer received it. On 2026-12-23 four runs passed, each in 21-34 s.
   whole answer before writing it. Three runs of each benchmark at `high`:
   reasoning stayed as long, `nav-access` took 114-222 s (before 108-147 s),
   and one run's citations were less precise (59% exact). Reverted.
+
+## Implementation check
+
+    scripts/glimmer-eval/run-impl-check.sh [-n RUNS]
+
+Asks Glimmer to add `M.median` with tests to a small Lua module in a
+throwaway git project and run `nvim -l test_calc.lua`, then verifies the
+result with hidden tests. `edit_file` inside the project and that one
+command (optionally with `2>&1`) are approved; every other approval is
+rejected and listed, showing the prompts a real session would raise.
+
+On 2026-12-23 the first runs passed but ran the tests three times:
+`run_command` reports a successful command with standard output only, and
+`print()` under `nvim -l` writes to standard error, so Glimmer saw an empty
+result and could not tell whether the tests had passed. Glimmer chats now
+state the exit status in successful `run_command` results, and
+`glimmer.md` asks for `2>&1` on test commands and no `echo $?`. Runs went
+from 10-12 requests, 3 test runs and 28-43 s to 6-7 requests, 1 test run
+and 17-20 s; one run of three still appended `echo $?` once.

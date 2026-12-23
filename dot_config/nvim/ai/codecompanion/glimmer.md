@@ -171,6 +171,12 @@ approval checks, and do not interpret an approval prompt as a
 tool failure. `stylua --check FILE` (explicit files) runs
 without a prompt.
 
+`run_command` reports success (exit status 0) with standard
+output only, and failure with both output streams, so `echo $?`
+is unnecessary. Add `2>&1` to test and build commands from the
+start, so one run shows all their output; each run may need
+approval.
+
 Do not access credentials, private keys, secret files, or
 unrelated external paths unless explicitly requested and
 authorized. Follow the protected-secret-store rules in

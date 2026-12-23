@@ -329,6 +329,37 @@ function M.format_read_file(content, limit)
 end
 
 -----------------------------------------------------------------------
+-- run_command output in Glimmer chats
+-----------------------------------------------------------------------
+
+---State the exit status in a successful run_command result. CodeCompanion
+---reports success (exit 0) with standard output only, so a command whose
+---output goes to standard error (print() under `nvim -l`, many test
+---runners) returned an empty block; in benchmark runs Glimmer could not
+---tell whether tests had passed and re-ran them. Errors already include
+---both streams and are left unchanged, as is anything not in this format.
+---@param content string
+---@return string
+function M.annotate_run_command(content)
+  if type(content) ~= 'string' then
+    return content
+  end
+
+  local cmd, block = content:match '^(`[^\n]+`)\n(```+.*)$'
+
+  if not cmd then
+    return content
+  end
+
+  if block:match '^```+%w*\n```+%s*$' then
+    return cmd
+      .. ' exited with status 0 (success) and wrote nothing to standard output. Standard error is not shown for successful commands; print() under `nvim -l` writes there. No need to re-run it; include `2>&1` in future commands whose output you need.'
+  end
+
+  return cmd .. ' exited with status 0 (standard error is not shown for successful commands):\n' .. block
+end
+
+-----------------------------------------------------------------------
 -- Automatic continuation
 -----------------------------------------------------------------------
 
@@ -985,10 +1016,11 @@ function M.setup()
         end
       end)
 
-      -- In Glimmer chats, number and limit read_file results (CodeCompanion reads
-      -- output.content back after this callback, which is its documented
-      -- way to adjust tool output), then record each output's size for
-      -- :Glimmer stats. Other tools' outputs are never modified.
+      -- In Glimmer chats, number and limit read_file results and state
+      -- the exit status of successful run_command results (CodeCompanion
+      -- reads output.content back after this callback, which is its
+      -- documented way to adjust tool output), then record each output's
+      -- size for :Glimmer stats. Other tools' outputs are never modified.
       chat:add_callback('on_tool_output', function(c, output)
         if M.is_glimmer(c) and type(output) == 'table' and type(output.tool) == 'string' and type(output.content) == 'string' then
           if output.tool == 'read_file' then
@@ -996,6 +1028,12 @@ function M.setup()
 
             if ok and type(limited) == 'string' then
               output.content = limited
+            end
+          elseif output.tool == 'run_command' then
+            local ok, annotated = pcall(M.annotate_run_command, output.content)
+
+            if ok and type(annotated) == 'string' then
+              output.content = annotated
             end
           end
 

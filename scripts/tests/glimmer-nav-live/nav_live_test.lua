@@ -408,6 +408,17 @@ local ok_all, err_all = xpcall(function()
   local rs = require('config.glimmer_stats').tool_summary(pchat.bufnr)
   check(rs and rs.by_name.read_file and rs.by_name.read_file.max_output_bytes <= limit, 'L5 statistics record the limited size', rs and rs.by_name.read_file and rs.by_name.read_file.max_output_bytes)
 
+  -- run_command results state the exit status in Glimmer chats.
+  local c1 = call(pchat, 'run_command', { cmd = "printf ''" }, 'accept')
+  check(c1 and c1:find("^`printf ''` exited with status 0 %(success%) and wrote nothing to standard output%.") and c1:find('2>&1', 1, true), 'C1 empty successful output is stated explicitly', c1)
+  local c2 = call(pchat, 'run_command', { cmd = 'echo hello' }, 'accept')
+  check(c2 and c2:find('^`echo hello` exited with status 0 %(standard error is not shown for successful commands%):\n```+') and c2:find('\nhello\n', 1, true), 'C2 output kept, exit status added', c2)
+  local c3 = call(pchat, 'run_command', { cmd = 'ls no-such-file-here' }, 'accept')
+  check(c3 and c3:find('There was an error running', 1, true) and not c3:find('exited with status 0', 1, true), 'C3 failed commands are unchanged', c3)
+  local c4 = call(other, 'run_command', { cmd = 'echo hello' }, 'accept')
+  check(c4 and not c4:find('exited with status', 1, true), 'C4 run_command in other chats is unchanged', c4)
+  check(glimmer.annotate_run_command('not a run_command result') == 'not a run_command result', 'C5 other text is unchanged')
+
   -- Tool-call tallies recorded through the real ToolFinished event.
   local stats = require 'config.glimmer_stats'
   local rf1 = call(pchat, 'read_file', { filepath = 'src/missing.rs' })
