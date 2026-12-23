@@ -142,6 +142,44 @@ local ok_all, err_all = xpcall(function()
   check(not compacting and not compacted and old_result.content:find('Tool result cleared', 1, true) ~= nil and new_result.content == 'CURRENT RESULT',
     'context editing clears the old tool result, keeps the current one, and does not compact')
 
+  -- :Glimmer command, aliases and the health check.
+  check(table.concat(vim.fn.getcompletion('Glimmer ', 'cmdline'), ',') == 'stats,clear,nav,prompt,output,health'
+    and table.concat(vim.fn.getcompletion('Glimmer st', 'cmdline'), ',') == 'stats', ':Glimmer completes its subcommands')
+  local aliases_ok = true
+  for _, name in ipairs { 'GlimmerStats', 'GlimmerStatsClear', 'GlimmerNavCheck', 'GlimmerPromptCheck', 'GlimmerOutputCheck' } do
+    aliases_ok = aliases_ok and vim.fn.exists(':' .. name) == 2
+  end
+  check(aliases_ok, 'earlier Glimmer command names remain as aliases')
+  local printed = {}
+  local real_print = print
+  print = function(...) printed[#printed + 1] = table.concat({ ... }, ' ') end
+  vim.cmd 'Glimmer bogus'
+  print = real_print
+  check(table.concat(printed, '\n'):find('Usage: :Glimmer', 1, true) and table.concat(printed, '\n'):find('health', 1, true), ':Glimmer with an unknown subcommand prints usage')
+  vim.api.nvim_set_current_buf(gchat.bufnr)
+  vim.cmd 'Glimmer stats'
+  local sbuf = vim.api.nvim_get_current_buf()
+  local stext = table.concat(vim.api.nvim_buf_get_lines(sbuf, 0, -1, false), '\n')
+  check(sbuf ~= gchat.bufnr and stext:find('No request statistics recorded', 1, true), ':Glimmer stats opens the statistics report', stext)
+  vim.cmd 'close'
+  vim.cmd 'checkhealth config.glimmer'
+  local htext = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+  say('--- :checkhealth config.glimmer ---\n' .. htext .. '\n---')
+  check(htext:find('Navigation tools registered', 1, true) and htext:find('context budget 80000', 1, true)
+    and htext:find('adapter-aware', 1, true) and htext:find('Glimmer instructions are included', 1, true)
+    and htext:find('rg: grep_numbered', 1, true) and htext:find('glimmer.md', 1, true), ':checkhealth config.glimmer reports the integration')
+  check(not htext:find('ERROR', 1, true), ':checkhealth config.glimmer reports no errors')
+  vim.cmd 'tabclose'
+  local health = require 'config.glimmer.health'
+  local tested = health.TESTED_CODECOMPANION
+  health.TESTED_CODECOMPANION = 'v0.0.0-not-installed'
+  vim.cmd 'checkhealth config.glimmer'
+  local mismatch = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n')
+  vim.cmd 'tabclose'
+  health.TESTED_CODECOMPANION = tested
+  check(mismatch:find('differs from the tested v0.0.0-not-installed', 1, true) and mismatch:find('glimmer-policy/run.sh', 1, true),
+    ':checkhealth warns when CodeCompanion differs from the tested revision and names the suite to run')
+
   -- Fallback: a broken rules API loads everything for Glimmer.
   local rules = require 'codecompanion.interactions.shared.rules'
   local real = rules.add_to_chat_from_config

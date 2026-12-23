@@ -13,6 +13,9 @@
 --   open_chat()        new Glimmer chat (<leader>mg)
 --   install()          CodeCompanion patches, after setup (config time)
 --   setup()            autocmds and commands (init time)
+--   command()          :Glimmer {stats|clear|nav|prompt|output|health}
+--
+-- :checkhealth config.glimmer is in lua/config/glimmer/health.lua.
 --
 -- Every patch of CodeCompanion internals lives in install(), with an
 -- upgrade tripwire in scripts/tests/glimmer-policy/run.sh.
@@ -404,33 +407,93 @@ local function clear_stats()
   print(string.format('Cleared %d request statistic(s) for this chat.', removed))
 end
 
+local subcommands = {
+  stats = { run = show_stats, desc = 'request and tool statistics for this chat' },
+  clear = { run = clear_stats, desc = 'clear statistics for this chat' },
+
+  nav = {
+    run = function(arg)
+      navigation.check(arg)
+    end,
+    desc = 'check navigation, optionally reading a project-relative path',
+  },
+
+  prompt = { run = prompt_check, desc = 'check what the system prompt contains' },
+  output = { run = output_check, desc = 'check tool output delivery' },
+
+  health = {
+    run = function()
+      vim.cmd 'checkhealth config.glimmer'
+    end,
+    desc = 'run :checkhealth config.glimmer',
+  },
+}
+
+local subcommand_order = { 'stats', 'clear', 'nav', 'prompt', 'output', 'health' }
+
+local function usage()
+  local lines = { 'Usage: :Glimmer {subcommand}' }
+
+  for _, name in ipairs(subcommand_order) do
+    lines[#lines + 1] = string.format('  %-7s %s', name, subcommands[name].desc)
+  end
+
+  print(table.concat(lines, '\n'))
+end
+
+---Run a :Glimmer subcommand from its argument string, for example
+---'stats' or 'nav lua/config/glimmer_stats.lua'.
+function M.command(args)
+  local name, rest = (args or ''):match '^%s*(%S*)%s*(.-)%s*$'
+  local sub = subcommands[name]
+
+  if not sub then
+    usage()
+    return
+  end
+
+  sub.run(rest)
+end
+
+---Completion for :Glimmer: subcommand names for the first argument.
+function M.complete(arglead, cmdline)
+  if not cmdline:match '^%s*Glimmer!?%s+%S*$' then
+    return {}
+  end
+
+  return vim.tbl_filter(function(name)
+    return name:sub(1, #arglead) == arglead
+  end, subcommand_order)
+end
+
 local function define_commands()
-  vim.api.nvim_create_user_command('GlimmerPromptCheck', prompt_check, {
-    force = true,
-  })
-
-  vim.api.nvim_create_user_command('GlimmerOutputCheck', output_check, {
-    desc = 'Check Glimmer output delivery',
-    force = true,
-  })
-
-  vim.api.nvim_create_user_command('GlimmerNavCheck', function(cmd)
-    navigation.check(cmd.args)
+  vim.api.nvim_create_user_command('Glimmer', function(cmd)
+    M.command(cmd.args)
   end, {
-    desc = 'Check Glimmer navigation with an optional Rust path',
-    nargs = '?',
+    desc = 'Glimmer: stats, clear, nav, prompt, output, health',
+    nargs = '*',
+    complete = M.complete,
     force = true,
   })
 
-  vim.api.nvim_create_user_command('GlimmerStats', show_stats, {
-    desc = 'Show request statistics for the current Glimmer chat',
-    force = true,
-  })
+  -- Earlier command names, kept as aliases.
+  local aliases = {
+    GlimmerStats = 'stats',
+    GlimmerStatsClear = 'clear',
+    GlimmerNavCheck = 'nav',
+    GlimmerPromptCheck = 'prompt',
+    GlimmerOutputCheck = 'output',
+  }
 
-  vim.api.nvim_create_user_command('GlimmerStatsClear', clear_stats, {
-    desc = 'Clear request statistics for the current Glimmer chat',
-    force = true,
-  })
+  for alias, name in pairs(aliases) do
+    vim.api.nvim_create_user_command(alias, function(cmd)
+      subcommands[name].run(cmd.args)
+    end, {
+      desc = 'Alias for :Glimmer ' .. name,
+      nargs = name == 'nav' and '?' or 0,
+      force = true,
+    })
+  end
 end
 
 -----------------------------------------------------------------------

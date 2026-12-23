@@ -6,7 +6,7 @@
 -- Rust buffers are only loaded automatically for trusted project roots.
 --
 -- Public interface: register, brief, bind, prefill, check,
--- allowed_adapter, output_report.
+-- allowed_adapter, output_report, root, trusted_roots.
 
 -----------------------------------------------------------------------
 -- Trusted projects for automatic language-server initialization
@@ -56,6 +56,31 @@ local function root_dir()
   end
 
   return cwd
+end
+
+---Canonical project root for navigation (the global cwd), or nil when
+---the cwd is too broad (/, home) or window/tab-local directories differ.
+M.root = root_dir
+
+---Trusted roots for automatic language-server start, by language.
+---@return { rust: string[], lua: string[] }
+function M.trusted_roots()
+  local out = { rust = {}, lua = {} }
+
+  for path in pairs(trusted_rust_roots) do
+    out.rust[#out.rust + 1] = path
+  end
+
+  for path in pairs(trusted_lua_roots) do
+    if path ~= '' then
+      out.lua[#out.lua + 1] = path
+    end
+  end
+
+  table.sort(out.rust)
+  table.sort(out.lua)
+
+  return out
 end
 
 local function safe_part(s)

@@ -318,8 +318,8 @@ for k,v in pairs(report.checks)do test(v=='PASS',k) end
 -- GlimmerOutputCheck must reach the module's output_report (regression: the
 -- extraction moved allowed_adapter/output_report but the command still
 -- referenced them as plugin-file locals).
-commands.GlimmerOutputCheck();test(report.api=='table' and report.tool_messages==0)
-chat.adapter.name='openai';local before=report;commands.GlimmerOutputCheck()
+commands.GlimmerOutputCheck({args=''});test(report.api=='table' and report.tool_messages==0)
+chat.adapter.name='openai';local before=report;commands.GlimmerOutputCheck({args=''})
 test(report==before, 'GlimmerOutputCheck refuses non-Glimmer chats')
 chat.adapter.name='glimmer'
 test(nav_module.brief():find('use project_map',1,true)~=nil, 'brief still generates navigation guidance')
