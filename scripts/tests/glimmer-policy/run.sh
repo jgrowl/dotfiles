@@ -110,6 +110,21 @@ printf 'fn main() {}\n' > "$hi/src/main.rs"
 printf 'password: fake\n' > "$hi/config/secrets.yaml"
 (cd "$hi" && gitq init -q && gitq add . && gitq commit -qm init && gitq rm -q config/secrets.yaml && gitq commit -qm 'remove secret')
 
+pr="$tmp/precise" # sensitive-named file committed once; later changes touch src only
+mkdir -p "$pr/src" "$pr/hooks"
+printf 'fn main() {}\n' > "$pr/src/main.rs"
+printf '#!/bin/sh\nexit 0\n' > "$pr/hooks/block-secrets.sh"
+(cd "$pr" && gitq init -q && gitq add . && gitq commit -qm init)
+printf 'fn main() { println!("a"); }\n' > "$pr/src/main.rs"
+(cd "$pr" && gitq commit -qam 'change src')
+printf 'fn main() { println!("b"); }\n' > "$pr/src/main.rs"
+
+rn="$tmp/renamed" # a sensitive file renamed to an innocuous name
+mkdir -p "$rn/src" "$rn/config"
+printf 'fn main() {}\n' > "$rn/src/main.rs"
+printf 'password: fake\n' > "$rn/config/secrets.yaml"
+(cd "$rn" && gitq init -q && gitq add . && gitq commit -qm init && gitq mv config/secrets.yaml config/settings.yaml && gitq commit -qm rename)
+
 # --- 2. Policy suite (source module) -----------------------------------------
 echo "== policy suite (source: dot_config/nvim/lua/config/glimmer_tools.lua)"
 (cd "$ws" && GLIMMER_SRC_LUA="$repo/dot_config/nvim/lua" GLIMMER_TEST_DIR="$tmp" \

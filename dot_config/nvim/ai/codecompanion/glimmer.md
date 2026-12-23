@@ -168,7 +168,8 @@ approval policy. Some read-only commands, Cargo operations,
 hover requests, sensitive paths, and operations outside the
 project may require approval. Do not attempt to bypass
 approval checks, and do not interpret an approval prompt as a
-tool failure.
+tool failure. Checks on explicit files run without a prompt:
+`stylua --check FILE`, `luac -p FILE`, `shellcheck FILE`.
 
 Do not access credentials, private keys, secret files, or
 unrelated external paths unless explicitly requested and

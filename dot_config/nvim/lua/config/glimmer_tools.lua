@@ -347,6 +347,10 @@ local function check_args(words, spec, root)
 end
 
 local SPECS = {
+  -- Report-only checkers; CHECKERS below restricts their flags and
+  -- requires explicit files.
+  luac = {}, stylua = {},
+  shellcheck = { value_flags = { ['-s'] = true, ['-S'] = true, ['-e'] = true, ['-i'] = true, ['-f'] = true } },
   cat = {}, head = {}, nl = {}, ls = {}, cut = {}, tr = {}, tac = {}, rev = {},
   pwd = {}, echo = {}, printf = {}, ['true'] = {}, basename = {}, dirname = {}, stat = {},
   tail = { deny_short = 'fF', deny_long = { '--follow', '--pid', '--retry' } },
@@ -554,7 +558,91 @@ local GIT_SUMMARY_FLAGS = {
   '--stat', '--numstat', '--shortstat', '--dirstat', '--name-only', '--name-status',
   '--summary', '--compact-summary', '--quiet', '--exit-code', '--no-patch', '-s',
 }
-local function git_exposure(sub, info, root)
+---For diff, show and log: list exactly the files whose content the
+---command would print, by running it with --name-only, and report a
+---sensitive one. Only when every revision argument is a commit (or a
+---range of commits) or an existing path, so the listing has the same
+---meaning; blobs, trees, stashes and line-range logs keep the
+---conservative check. Renames are listed as both paths. Returns
+---handled, reason.
+---@return boolean handled, string|nil reason
+local function shown_files(sub, info, root, rest)
+  if (sub ~= 'diff' and sub ~= 'show' and sub ~= 'log') or info.flags['--no-index'] then
+    return false
+  end
+
+  for f in pairs(info.flags) do
+    if f:match('^%-L') then
+      return false
+    end
+  end
+
+  -- Options taking a separate value; the value is not a revision or path.
+  local takes_value = {
+    ['-n'] = true, ['--max-count'] = true, ['--skip'] = true, ['--since'] = true, ['--until'] = true,
+    ['--after'] = true, ['--before'] = true, ['--author'] = true, ['--committer'] = true, ['--grep'] = true,
+  }
+
+  -- git requires options before revisions and paths, so the listing
+  -- options go just before the first of those (after the user's own
+  -- options, so that --no-renames overrides -M).
+  local at = #rest + 1
+
+  for k = 2, #rest do
+    local t = rest[k].text
+
+    if t == '--' then
+      at = math.min(at, k)
+      break
+    end
+
+    if not is_flag(t) and not takes_value[rest[k - 1].text] then
+      at = math.min(at, k)
+
+      local is_path = vim.uv.fs_stat(t:sub(1, 1) == '/' and t or (root .. '/' .. t)) ~= nil
+
+      if not is_path then
+        for _, rev in ipairs(vim.split(t, '%.%.%.?')) do
+          if rev ~= '' and not list({ 'git', 'rev-parse', '--verify', '--quiet', '--end-of-options', rev .. '^{commit}' }, root) then
+            return false
+          end
+        end
+      end
+    end
+  end
+
+  local cmd = { 'git', sub }
+
+  for k = 2, at - 1 do
+    cmd[#cmd + 1] = rest[k].text
+  end
+
+  vim.list_extend(cmd, { '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv' })
+
+  if sub ~= 'diff' then
+    cmd[#cmd + 1] = '--format='
+  end
+
+  for k = at, #rest do
+    cmd[#cmd + 1] = rest[k].text
+  end
+
+  local files = list(cmd, root)
+
+  if not files then
+    return true, 'could not list the files git ' .. sub .. ' would show'
+  end
+
+  for _, f in ipairs(files) do
+    if M.is_sensitive(f) then
+      return true, 'shows sensitive file ' .. f
+    end
+  end
+
+  return true, nil
+end
+
+local function git_exposure(sub, info, root, rest)
   local patch = false
   for _, f in ipairs(GIT_PATCH_FLAGS) do
     patch = patch or info.flags[f]
@@ -581,6 +669,10 @@ local function git_exposure(sub, info, root)
     if list_only(info.flags, { '--name-only', '--files-with-matches', '--files-without-match', '--count', '--quiet' }, 'inwvlLcqEFG', 'lLcq') then
       return nil
     end
+  end
+  local handled, reason = shown_files(sub, info, root, rest)
+  if handled then
+    return reason
   end
   local spec = info.after_dashdash
   return sensitive_in(vim.list_extend({ 'git', 'ls-files', '--' }, vim.deepcopy(spec)), root)
@@ -662,11 +754,54 @@ local function check_git(words, root)
   if not ok then
     return false, why
   end
-  local exposed = git_exposure(sub, info, root)
+  local exposed = git_exposure(sub, info, root, rest)
   if exposed then
     return false, exposed
   end
   return true
+end
+
+-- Linters and parsers that only report on the files they are given. Only
+-- the listed flags are accepted: stylua and luac write files without
+-- --check and -p, and shellcheck -x / --source-path would follow sourced
+-- files outside the workspace and print their lines.
+local CHECKERS = {
+  luac = { required = '-p', flags = { ['-p'] = true } },
+  stylua = {
+    required = '--check',
+    flags = { ['--check'] = true, ['--verify'] = true, ['--color'] = true, ['--output-format'] = true },
+  },
+  shellcheck = {
+    flags = {
+      ['-s'] = true, ['--shell'] = true, ['-S'] = true, ['--severity'] = true, ['-e'] = true, ['--exclude'] = true,
+      ['-i'] = true, ['--include'] = true, ['-f'] = true, ['--format'] = true, ['--color'] = true,
+    },
+  },
+}
+
+---Explicit workspace files only (directories could reach sensitive files
+---that the path checks never saw), and only the allowed flags.
+---@return string|nil reason
+local function checker_exposure(name, info, root)
+  local spec = CHECKERS[name]
+  if spec.required and not info.flags[spec.required] then
+    return name .. ' only with ' .. spec.required
+  end
+  for f in pairs(info.flags) do
+    if not spec.flags[f] then
+      return name .. ' flag ' .. f
+    end
+  end
+  local files = vim.list_extend(vim.deepcopy(info.paths), info.after_dashdash)
+  if #files == 0 then
+    return name .. ' without explicit files'
+  end
+  for _, f in ipairs(files) do
+    local stat = vim.uv.fs_stat(f:sub(1, 1) == '/' and f or (root .. '/' .. f))
+    if not stat or stat.type ~= 'file' then
+      return name .. ' on a non-file: ' .. f
+    end
+  end
 end
 
 ---Is this shell command read-only and confined to the workspace?
@@ -696,6 +831,8 @@ function M.command_ok(cmd, root)
         why = rg_exposure(info, root)
       elseif ok and SPECS[name] == SPECS.grep then
         why = grep_exposure(info, root)
+      elseif ok and CHECKERS[name] then
+        why = checker_exposure(name, info, root)
       end
       ok = ok and why == nil
     else

@@ -209,6 +209,45 @@ check(false, 'cmd', 'git show HEAD~1')
 check(true, 'cmd', 'git log --stat -n 3')
 check(true, 'cmd', 'git diff -- src')
 
+-- Report-only checkers on explicit workspace files.
+workspace 'precise'
+check(true, 'cmd', 'luac -p src/main.rs')
+check(true, 'cmd', 'stylua --check src/main.rs')
+check(true, 'cmd', 'shellcheck -s sh hooks/../src/main.rs')
+check(true, 'cmd', 'shellcheck -S warning src/main.rs')
+check(false, 'cmd', 'luac src/main.rs') -- writes luac.out
+check(false, 'cmd', 'luac -p -o out src/main.rs')
+check(false, 'cmd', 'stylua src/main.rs') -- formats in place
+check(false, 'cmd', 'stylua --check src') -- directory: unchecked files
+check(false, 'cmd', 'stylua --check') -- no files
+check(false, 'cmd', 'shellcheck -x src/main.rs') -- follows sourced files
+check(false, 'cmd', 'shellcheck --source-path=/etc src/main.rs')
+check(false, 'cmd', 'shellcheck hooks/block-secrets.sh') -- sensitive name
+check(false, 'cmd', 'luac -p /etc/hostname') -- outside the workspace
+
+-- git diff/show/log check the files they would actually show, so a
+-- sensitive-named file elsewhere in history does not make every diff ask.
+workspace 'precise'
+check(true, 'cmd', 'git diff') -- only src/main.rs changed
+check(true, 'cmd', 'git show HEAD') -- the last commit touches src only
+check(true, 'cmd', 'git diff HEAD~1')
+check(true, 'cmd', 'git diff HEAD~1..HEAD')
+check(true, 'cmd', 'git log -p -n 1')
+check(true, 'cmd', 'git show HEAD -- src')
+check(true, 'cmd', 'git diff src/main.rs')
+check(false, 'cmd', 'git show HEAD~1') -- the first commit adds hooks/block-secrets.sh
+check(false, 'cmd', 'git log -p') -- full history includes it
+check(false, 'cmd', 'git diff HEAD~1 HEAD~0 --name-status -p') -- patch flag with summary: content
+check(false, 'cmd', 'git diff no-such-rev') -- unresolvable argument: conservative check
+check(false, 'cmd', 'git show HEAD~1:hooks/block-secrets.sh') -- blob path refused
+check(false, 'cmd', 'git diff --no-index hooks/block-secrets.sh src/main.rs')
+check(true, 'cmd', 'git show --stat HEAD~1') -- names and counts only
+
+workspace 'renamed'
+check(false, 'cmd', 'git show HEAD') -- the rename's old path is sensitive
+check(false, 'cmd', 'git show -M HEAD') -- rename detection does not hide it
+check(true, 'cmd', 'git diff -- src')
+
 table.insert(out, string.format('\n%d checks, %d failures', total, fails))
 local f = assert(io.open(dir .. '/policy.txt', 'w'))
 f:write(table.concat(out, '\n') .. '\n')
