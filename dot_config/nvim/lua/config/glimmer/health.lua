@@ -48,7 +48,7 @@ end
 local function check_reasoning_effort(glimmer, adapter)
   local setting = vim.g.glimmer_reasoning_effort
   local ok_http, http = pcall(require, 'codecompanion.http')
-  local probe = 'high'
+  local probe = glimmer.DEFAULT_REASONING_EFFORT == 'low' and 'medium' or 'low'
 
   vim.g.glimmer_reasoning_effort = probe
 
@@ -67,13 +67,14 @@ local function check_reasoning_effort(glimmer, adapter)
 
   local effort = glimmer.reasoning_effort()
 
-  if setting ~= nil and effort == nil then
+  if setting ~= nil and setting ~= effort then
     vim.health.warn(
-      'vim.g.glimmer_reasoning_effort = ' .. vim.inspect(setting) .. ' is not a supported level and is ignored.',
+      'vim.g.glimmer_reasoning_effort = ' .. vim.inspect(setting) .. ' is not a supported level; using ' .. effort .. '.',
       { 'Use one of: ' .. table.concat(glimmer.REASONING_EFFORTS, ', ') }
     )
   else
-    vim.health.ok('Reasoning effort: ' .. (effort or 'template default (xhigh)') .. '; set with :Glimmer reasoning')
+    local note = effort == glimmer.DEFAULT_REASONING_EFFORT and ' (default)' or ''
+    vim.health.ok('Reasoning effort: ' .. effort .. note .. '; change with :Glimmer reasoning')
   end
 end
 

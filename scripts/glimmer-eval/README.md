@@ -57,17 +57,32 @@ Use the same steps for every run so results are comparable:
 ## Comparing reasoning effort
 
 Muse-Glimmer's chat template accepts a `reasoning_effort` of `low`,
-`medium`, `high` or `xhigh` and defaults to `xhigh`. In run 5 of the
-protocol above, reasoning was about 70% of the generated tokens.
-`:Glimmer reasoning {level|default}` sets the level for the next request of
-every open Glimmer chat. `:Glimmer stats` shows the level each request was
-sent with (`effort=`, where `default` means nothing was sent).
+`medium`, `high` or `xhigh` and defaults to `xhigh`. The Glimmer adapter
+sends `DEFAULT_REASONING_EFFORT` (`high`, in `config/glimmer/init.lua`)
+unless `vim.g.glimmer_reasoning_effort` names another level.
+`:Glimmer reasoning {level|default}` changes it for the next request of
+every open Glimmer chat, and `:Glimmer stats` shows the level each request
+was sent with (`effort=`).
 
-To compare levels, set the level before step 2 and repeat the protocol at
-least twice per level, since results vary between runs at temperature 1.0.
-Compare correctness, citation accuracy, generated tokens and duration. Make a
-level the default only if accuracy holds, by setting
-`vim.g.glimmer_reasoning_effort` in the Neovim config.
+Repeat the protocol at least twice per level, since results vary between
+runs at temperature 1.0, and compare correctness, citation accuracy,
+generated tokens and duration.
+
+Results on 2026-12-23 (`stats-trace`, two unattended runs per level,
+revision `05e022e`):
+
+| Level | Correct | Exact citations | Duration | Generated tokens |
+|---|---|---|---|---|
+| xhigh | 6/6, 6/6 | 94%, 92% | 103 s, 134 s | 8.2k, 10.7k |
+| high | 6/6, 6/6 | 92%, 84% | 82 s, 93 s | 6.3k, 6.9k |
+| medium | 6/6, 6/6 | 58%, 77% | 62 s, 43 s | 4.3k, 3.0k |
+| low | 6/6, 6/6 | 3 citations, 75% | 50 s, 48 s | 3.5k, 3.6k |
+
+`high` kept xhigh's accuracy; its misses were within a few lines.
+`medium` and `low` misplaced more citations, some by 17 to 48 lines, and
+followed the citation format less reliably. One `low` run put its
+citations after code blocks, where the checker found only three. Hence the
+`high` default.
 
 ## Unattended runs
 
@@ -75,7 +90,7 @@ level the default only if accuracy holds, by setting
 
 Runs the protocol above in headless Neovim with the deployed config, opening
 the chat as `<leader>mg` does, once per run for each reasoning level
-(`default` when none is given). Each run gets its own directory under
+(`default`, the configured level, when none is given). Each run gets its own directory under
 `$XDG_STATE_HOME/glimmer-bench/` with the final answer, transcript, the
 `:Glimmer stats` report and the citation check; the script prints the
 summary lines. Approval prompts are rejected rather than accepted, so a run

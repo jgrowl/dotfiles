@@ -232,8 +232,9 @@ local r = recs[1] or {}
 test(r.status == 'success' and r.prompt_tokens == 1204 and r.cached_prompt_tokens == 980 and r.generated_tokens == 312,
   'source-factory record has success + tokens')
 test(r.finish_reason == 'stop', 'source-factory record has finish reason')
-test(transport.calls[1].effort == nil and r.reasoning_effort == 'default',
-  'unset reasoning effort sends no reasoning_effort and records the template default')
+local default_effort = require('config.glimmer').DEFAULT_REASONING_EFFORT
+test(default_effort == 'high' and transport.calls[1].effort == default_effort and r.reasoning_effort == default_effort,
+  'unset reasoning effort sends and records the configured default')
 
 -- :GlimmerStats, executed against the current (glimmer) buffer, opens
 -- the report in a scratch buffer below (long reports overflow messages).
@@ -323,7 +324,7 @@ vim.cmd 'close'
 test(effort_report:find('effort=low', 1, true) ~= nil, ':Glimmer stats shows the effort per request')
 vim.g.glimmer_reasoning_effort = 'max'
 local invalid_body = require('codecompanion.http').merge_body(effort_chat.adapter, { messages = {} })
-test(invalid_body.reasoning_effort == nil, 'an unsupported level is not sent (the server would reject it)')
+test(invalid_body.reasoning_effort == default_effort, 'an unsupported level is replaced by the default (the server would reject it)')
 vim.g.glimmer_reasoning_effort = 'low'
 
 -- Non-Glimmer adapter (ollama from the source spec): no handler, no records.

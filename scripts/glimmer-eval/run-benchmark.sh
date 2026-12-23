@@ -4,7 +4,8 @@
 #   scripts/glimmer-eval/run-benchmark.sh [-n RUNS] [-p PROMPT] [LEVEL ...]
 #
 # LEVEL is a reasoning effort (low, medium, high, xhigh) or "default"
-# (nothing sent; the template default applies). Each level is run RUNS
+# (the configured default, DEFAULT_REASONING_EFFORT in config/glimmer).
+# xhigh is also the chat template's own default. Each level is run RUNS
 # times (default 1) with the prompt (default benchmarks/stats-trace.md),
 # from the repository root, using the deployed Neovim config. Results go
 # to $XDG_STATE_HOME/glimmer-bench/<time>-<level>-<n>/, outside the

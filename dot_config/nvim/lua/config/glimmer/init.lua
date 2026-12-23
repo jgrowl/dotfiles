@@ -59,11 +59,14 @@ M.AUTO_CONTINUE_MAX = 2
 -- `reasoning_effort` field. Muse-Glimmer's chat template accepts these
 -- levels, defaults to xhigh, and turns the level into a "Reasoning
 -- strength" line (8, 32, 256, 512) in the system prompt; llama.cpp
--- rejects any other value. In measured benchmark runs reasoning was
--- about 70% of generated tokens. Unset sends nothing, so the template
--- default applies. Set with :Glimmer reasoning or
--- vim.g.glimmer_reasoning_effort.
+-- rejects any other value. Benchmark (scripts/glimmer-eval, two runs per
+-- level): high answered as correctly as xhigh with about the same
+-- citation accuracy (84-92% vs 92-94% exact) in 25-35% less time;
+-- medium and low were faster again but cited lines less precisely and
+-- followed the citation format less reliably. Override per session with
+-- :Glimmer reasoning, or set vim.g.glimmer_reasoning_effort.
 M.REASONING_EFFORTS = { 'low', 'medium', 'high', 'xhigh' }
+M.DEFAULT_REASONING_EFFORT = 'high'
 
 M.CONTINUE_PROMPT =
   'Continue the task. Your last response ended without [TASK_COMPLETE] or [TASK_BLOCKED], so work remains: carry out the next step now, using tools. When every requested item is done, give the final answer ending with [TASK_COMPLETE]; if you need input from me, explain and end with [TASK_BLOCKED].'
@@ -75,9 +78,10 @@ M.is_glimmer = navigation.allowed_adapter
 -- Adapter
 -----------------------------------------------------------------------
 
----The reasoning effort to send, or nil for the template default.
----Invalid settings are ignored (the server would reject them).
----@return string|nil
+---The reasoning effort to send: vim.g.glimmer_reasoning_effort when it
+---is a supported level, otherwise DEFAULT_REASONING_EFFORT (an invalid
+---value would be rejected by the server).
+---@return string
 function M.reasoning_effort()
   local value = vim.g.glimmer_reasoning_effort
 
@@ -85,7 +89,7 @@ function M.reasoning_effort()
     return value
   end
 
-  return nil
+  return M.DEFAULT_REASONING_EFFORT
 end
 
 ---Wrap the adapter's parameter handler so each request carries the
@@ -100,13 +104,7 @@ local function add_reasoning_effort(adapter)
       params = original(self, params, messages)
     end
 
-    local effort = M.reasoning_effort()
-
-    if effort then
-      params = vim.tbl_extend('force', params or {}, { reasoning_effort = effort })
-    end
-
-    return params
+    return vim.tbl_extend('force', params or {}, { reasoning_effort = M.reasoning_effort() })
   end
 end
 
@@ -665,11 +663,9 @@ local function reasoning(arg)
   end
 
   local effort = M.reasoning_effort()
+  local note = effort == M.DEFAULT_REASONING_EFFORT and ' (default)' or ''
 
-  print(
-    effort and string.format('Glimmer reasoning effort: %s (applies to the next request).', effort)
-      or 'Glimmer reasoning effort: template default (xhigh); nothing is sent.'
-  )
+  print(string.format('Glimmer reasoning effort: %s%s; applies from the next request.', effort, note))
 end
 
 local subcommands = {

@@ -158,7 +158,7 @@ local ok_all, err_all = xpcall(function()
     vim.cmd 'Glimmer reasoning'
     local show_ok = said[#said]:find('medium', 1, true)
     vim.cmd 'Glimmer reasoning default'
-    local reset_ok = vim.g.glimmer_reasoning_effort == nil and said[#said]:find('template default', 1, true)
+    local reset_ok = vim.g.glimmer_reasoning_effort == nil and said[#said]:find('high (default)', 1, true)
     print = real
     check(set_ok and bogus_ok and show_ok and reset_ok, ':Glimmer reasoning sets, shows, rejects unknown levels and resets', vim.inspect(said))
   end
@@ -185,7 +185,7 @@ local ok_all, err_all = xpcall(function()
   check(htext:find('Navigation tools registered', 1, true) and htext:find('context budget 80000', 1, true)
     and htext:find('adapter-aware', 1, true) and htext:find('Glimmer instructions are included', 1, true)
     and htext:find('rg: grep_numbered', 1, true) and htext:find('glimmer.md', 1, true)
-    and htext:find('Reasoning effort: template default', 1, true), ':checkhealth config.glimmer reports the integration')
+    and htext:find('Reasoning effort: high (default)', 1, true), ':checkhealth config.glimmer reports the integration')
   check(not htext:find('ERROR', 1, true), ':checkhealth config.glimmer reports no errors')
   vim.cmd 'tabclose'
   local health = require 'config.glimmer.health'
