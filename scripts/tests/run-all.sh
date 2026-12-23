@@ -41,7 +41,7 @@ for entry in "${suites[@]}"; do
   # Tripwires print one "ok" line each; summarize them as a count.
   if [[ "$name" == glimmer-policy ]]; then
     printf '   %d upgrade tripwires ok\n' "$(grep -c '^ok ' "$log")"
-    pattern="^(FAIL|RESULT)|checks, |failures$"
+    pattern="^(FAIL|RESULT)|checks, |failures$|assertions passed"
   fi
   grep -E "$pattern" "$log" | sed 's/^/   /'
   ((rc != 0)) && failed+=("$name")

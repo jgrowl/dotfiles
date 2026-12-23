@@ -129,6 +129,8 @@ fi
 if ! grep -Eq '^[1-9][0-9]* assertions passed' "$tmp/navigation.txt" 2>/dev/null; then
   echo "FAIL  navigation suite did not report a positive assertion count"
   status=1
+else
+  grep -Eo '^[0-9]+ assertions passed' "$tmp/navigation.txt"
 fi
 
 # --- 3. Config suite (deployed config) ---------------------------------------
