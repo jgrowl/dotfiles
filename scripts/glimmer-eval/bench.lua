@@ -1,0 +1,154 @@
+-- One unattended Glimmer benchmark run in headless Neovim (started by
+-- run-benchmark.sh). Uses the deployed Neovim config and opens the chat the
+-- way <leader>mg does, so tools, rules and approval policy are the real ones.
+--
+-- Contacts only the Glimmer server configured in the adapter. Any tool call
+-- that would show an approval prompt is rejected, never accepted, so a run
+-- cannot do more than the approval policy allows without asking.
+--
+-- Environment: GLIMMER_BENCH_PROMPT (prompt file), GLIMMER_BENCH_OUT
+-- (existing output directory), GLIMMER_BENCH_LEVEL (reasoning effort or
+-- "default"), GLIMMER_BENCH_TIMEOUT_MS (optional, default 20 minutes).
+-- Writes answer.md (final response), transcript.md (chat buffer),
+-- stats.txt (:Glimmer stats report) and run.log.
+
+local PROMPT_FILE = assert(vim.env.GLIMMER_BENCH_PROMPT, 'GLIMMER_BENCH_PROMPT not set')
+local OUT = assert(vim.env.GLIMMER_BENCH_OUT, 'GLIMMER_BENCH_OUT not set')
+local LEVEL = vim.env.GLIMMER_BENCH_LEVEL or 'default'
+local TIMEOUT_MS = tonumber(vim.env.GLIMMER_BENCH_TIMEOUT_MS or '') or 20 * 60 * 1000
+
+-- A run is over when no request or tool has been active for this long
+-- (automatic continuation submits within a fraction of a second).
+local IDLE_MS = 8000
+
+local log = {}
+local T0 = vim.uv.hrtime()
+
+local function say(fmt, ...)
+  log[#log + 1] = string.format('[%7.1fs] ' .. fmt, (vim.uv.hrtime() - T0) / 1e9, ...)
+end
+
+local function write(name, text)
+  local f = assert(io.open(OUT .. '/' .. name, 'w'))
+  f:write(text)
+  f:close()
+end
+
+local function finish(code, msg)
+  say('%s', msg)
+  write('run.log', table.concat(log, '\n') .. '\n')
+  vim.cmd(code == 0 and 'qa!' or 'cq!')
+end
+
+local ok, err = xpcall(function()
+  local glimmer = require 'config.glimmer'
+
+  if LEVEL == 'default' then
+    vim.g.glimmer_reasoning_effort = nil
+  elseif vim.tbl_contains(glimmer.REASONING_EFFORTS, LEVEL) then
+    vim.g.glimmer_reasoning_effort = LEVEL
+  else
+    error('unsupported level ' .. LEVEL)
+  end
+
+  require('lazy').load { plugins = { 'codecompanion.nvim' } }
+
+  -- Reject every approval prompt (see the header).
+  local approval_prompt = require 'codecompanion.interactions.chat.helpers.approval_prompt'
+  local labels = require 'codecompanion.interactions.chat.tools.labels'
+  local rejected = 0
+
+  approval_prompt.request = function(_, opts)
+    rejected = rejected + 1
+    say('approval prompt for %s: rejected', tostring(opts.name))
+
+    for _, choice in ipairs(opts.choices or {}) do
+      if choice.label == labels.reject then
+        vim.schedule(choice.callback)
+        return
+      end
+    end
+  end
+
+  vim.ui.input = function(_, callback)
+    callback 'Benchmark runs are unattended; this call needs approval, so it was rejected.'
+  end
+
+  -- Track activity to detect the end of the task.
+  local active, events, last_activity = 0, 0, vim.uv.now()
+
+  local function touch(delta)
+    return function()
+      active = math.max(0, active + delta)
+      events = events + 1
+      last_activity = vim.uv.now()
+    end
+  end
+
+  for pattern, delta in pairs { CodeCompanionRequestStarted = 1, CodeCompanionRequestFinished = -1, CodeCompanionToolsStarted = 1, CodeCompanionToolsFinished = -1 } do
+    vim.api.nvim_create_autocmd('User', { pattern = pattern, callback = touch(delta) })
+  end
+
+  glimmer.open_chat()
+
+  local chat
+
+  vim.wait(5000, function()
+    chat = require('codecompanion').buf_get_chat(vim.api.nvim_get_current_buf())
+    return chat ~= nil and vim.api.nvim_buf_get_lines(chat.bufnr, -2, -1, false)[1]:find('@{navigate}', 1, true) ~= nil
+  end, 50)
+
+  if not chat then
+    error 'Glimmer chat did not open'
+  end
+
+  local prompt = table.concat(vim.fn.readfile(PROMPT_FILE), '\n')
+  local last = vim.api.nvim_buf_line_count(chat.bufnr)
+  local line = vim.api.nvim_buf_get_lines(chat.bufnr, last - 1, last, false)[1]
+  local lines = vim.split(prompt, '\n', { plain = true })
+
+  lines[1] = line .. lines[1]
+  vim.api.nvim_buf_set_lines(chat.bufnr, last - 1, last, false, lines)
+  say('level=%s prompt=%s', LEVEL, PROMPT_FILE)
+  chat:submit()
+
+  local started = vim.uv.now()
+
+  local done = vim.wait(TIMEOUT_MS, function()
+    if active > 0 or chat.current_request ~= nil then
+      last_activity = vim.uv.now()
+      return false
+    end
+
+    return events > 0 and vim.uv.now() - last_activity > IDLE_MS
+  end, 200)
+
+  say('wall=%.1fs events=%d rejected_prompts=%d', (vim.uv.now() - started) / 1000, events, rejected)
+
+  local answer
+
+  for i = #chat.messages, 1, -1 do
+    local m = chat.messages[i]
+
+    if m.role == 'llm' and type(m.content) == 'string' and m.content:match '%S' then
+      answer = m.content
+      break
+    end
+  end
+
+  write('answer.md', answer or '')
+  write('transcript.md', table.concat(vim.api.nvim_buf_get_lines(chat.bufnr, 0, -1, false), '\n') .. '\n')
+  write('stats.txt', require('config.glimmer_instrumentation').format_report(chat.bufnr) .. '\n')
+
+  if not done then
+    finish(3, 'TIMEOUT: the task did not finish in time')
+  elseif not answer then
+    finish(4, 'NO ANSWER: no final response was found')
+  else
+    finish(0, 'done')
+  end
+end, debug.traceback)
+
+if not ok then
+  finish(5, 'ERROR: ' .. tostring(err))
+end

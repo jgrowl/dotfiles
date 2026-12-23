@@ -2,7 +2,7 @@
 
 Offline helpers for measuring Glimmer's investigation quality. They are under
 `scripts/`, which `.chezmoiignore` excludes, so they are versioned but never
-deployed. Nothing here contacts a model.
+deployed. Only the benchmark runner contacts a model (the Glimmer server).
 
 ## Citation checker
 
@@ -68,3 +68,17 @@ least twice per level, since results vary between runs at temperature 1.0.
 Compare correctness, citation accuracy, generated tokens and duration. Make a
 level the default only if accuracy holds, by setting
 `vim.g.glimmer_reasoning_effort` in the Neovim config.
+
+## Unattended runs
+
+    scripts/glimmer-eval/run-benchmark.sh [-n RUNS] [-p PROMPT] [LEVEL ...]
+
+Runs the protocol above in headless Neovim with the deployed config, opening
+the chat as `<leader>mg` does, once per run for each reasoning level
+(`default` when none is given). Each run gets its own directory under
+`$XDG_STATE_HOME/glimmer-bench/` with the final answer, transcript, the
+`:Glimmer stats` report and the citation check; the script prints the
+summary lines. Approval prompts are rejected rather than accepted, so a run
+can only do what the approval policy allows without asking; `run.log` counts
+them. Grading against the answer guide stays manual. The server has one slot,
+so do not use Glimmer interactively during a run.
