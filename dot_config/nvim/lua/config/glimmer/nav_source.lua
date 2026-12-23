@@ -263,7 +263,16 @@ local function grep_numbered(ctx, args)
 
   if total == 0 then
     if r.code == 1 then
-      return 'No matches for ' .. vim.inspect(query) .. ' in ' .. rel .. '. ripgrep skips ignored, hidden and binary files; no match does not prove absence.'
+      local text = 'No matches for ' .. vim.inspect(query) .. ' in ' .. rel .. '. ripgrep skips ignored, hidden and binary files; no match does not prove absence.'
+
+      -- A literal search for regex syntax (seen: "a|b" meant as
+      -- alternation) finds nothing; the model then took the tool as
+      -- broken and fell back to location-only grep_search calls.
+      if args.regex ~= true and query:find '[|*+?()%[%]{}^$\\]' then
+        text = text .. ' The query was matched literally; it contains regular-expression syntax, so set regex = true if that was intended.'
+      end
+
+      return text
     end
 
     local err = (r.stderr or ''):match '[^\n]+' or ('exit ' .. tostring(r.code))

@@ -317,7 +317,7 @@ local definitions = {
 
       regex = {
         type = 'boolean',
-        description = 'Treat query as a ripgrep (Rust syntax) regular expression. Default false.',
+        description = 'Treat query as a ripgrep (Rust syntax) regular expression, needed for alternation such as a|b. Default false.',
       },
 
       ignore_case = {
