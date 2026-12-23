@@ -191,7 +191,11 @@ test(nav_module and type(nav_module.register)=='function' and type(nav_module.br
 test(nav_module.allowed_adapter(chat)==true and nav_module.allowed_adapter({adapter={name='openai'}})==false
   and not nav_module.allowed_adapter(nil), 'allowed_adapter gates on the glimmer adapter')
 package.loaded['config.glimmer_navigation']=nav_module
-local spec=dofile((arg and arg[1]) or 'codecompanion.lua')
+-- The spec requires config.glimmer (lua/config/glimmer/init.lua), which
+-- in turn requires the mocked navigation and policy modules above.
+local spec_path=(arg and arg[1]) or 'codecompanion.lua'
+package.loaded['config.glimmer']=dofile((spec_path:gsub('plugins/codecompanion%.lua$','config/glimmer/init.lua')))
+local spec=dofile(spec_path)
 spec.init()
 for _,key in ipairs(spec.keys) do if key[1]=='<leader>mg' then key[2]()end end
 test(line=='@{navigate} ')

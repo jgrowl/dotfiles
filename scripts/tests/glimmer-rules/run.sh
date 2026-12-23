@@ -18,10 +18,8 @@ trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/config" "$tmp/cargo/src" "$tmp/leptos/app/src"
 cp -a "$HOME/.config/nvim" "$tmp/config/nvim"
-for f in plugins/codecompanion.lua config/glimmer_navigation.lua config/glimmer_stats.lua \
-  config/glimmer_instrumentation.lua config/glimmer_tools.lua config/codecompanion_parser.lua; do
-  cp "$repo/dot_config/nvim/lua/$f" "$tmp/config/nvim/lua/$f"
-done
+# The source lua/ tree uses no chezmoi name attributes, so copy it whole.
+cp -a "$repo/dot_config/nvim/lua/." "$tmp/config/nvim/lua/"
 
 printf '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n' > "$tmp/cargo/Cargo.toml"
 printf 'fn main() {}\n' > "$tmp/cargo/src/main.rs"

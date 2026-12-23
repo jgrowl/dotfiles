@@ -1,11 +1,11 @@
 -- ~/.config/nvim/lua/plugins/codecompanion.lua
--- CodeCompanion and Glimmer chats. Navigation tools live in lua/config/glimmer_navigation.lua.
+-- CodeCompanion setup. Glimmer (local model) integration lives in
+-- lua/config/glimmer/init.lua.
 
 local error_win
 local error_buf
 
-local navigation = require('config.glimmer_navigation')
-
+local glimmer = require 'config.glimmer'
 
 -----------------------------------------------------------------------
 -- Error handling
@@ -121,85 +121,6 @@ local function show_error(message)
 end
 
 -----------------------------------------------------------------------
--- Existing Glimmer approval policy
------------------------------------------------------------------------
-
-local function glimmer_hook(tool_name, original)
-  return function(tool, tools)
-    return require('config.glimmer_tools').approval_hook(tool_name, original)(tool, tools)
-  end
-end
-
------------------------------------------------------------------------
--- Glimmer context budget
------------------------------------------------------------------------
-
--- Working budget for CodeCompanion context management in Glimmer chats:
--- tool results older than three user turns are cleared from 52K tokens
--- (65%) and the chat is compacted by Glimmer from 68K tokens (85%).
--- Tune here; the llama.cpp server limit is unaffected.
-local GLIMMER_WORKING_CONTEXT = 80000
-
--- The server is configured for 524,288 tokens; keep generation headroom.
-local GLIMMER_MAX_PROMPT_TOKENS = 500000
-
------------------------------------------------------------------------
--- Rule groups
------------------------------------------------------------------------
-
--- True when the file exists, is at most 8 MiB, and contains `needle`.
-local function file_contains(path, needle)
-  local stat = vim.uv.fs_stat(path)
-
-  if not stat or stat.type ~= 'file' or stat.size > 8 * 1024 * 1024 then
-    return false
-  end
-
-  local ok, lines = pcall(vim.fn.readfile, path)
-
-  return ok and table.concat(lines, '\n'):find(needle, 1, true) ~= nil
-end
-
--- Rule groups for a new chat, in load order. Other adapters keep every
--- language group. Glimmer gets rust only inside a Cargo project and
--- leptos only when that project's lockfile or manifest names leptos,
--- so unrelated work (for example this Lua configuration) does not
--- carry about 30 KB of irrelevant Rust and Leptos rules per request.
-local function rule_groups(opts)
-  local cwd = vim.fn.getcwd()
-  local groups = { 'global', 'coding' }
-  local rust, leptos = true, true
-
-  if opts.glimmer then
-    local home = vim.uv.fs_realpath(vim.fn.expand '~')
-    local cargo = vim.fs.root(cwd, 'Cargo.toml')
-
-    rust = cargo ~= nil and vim.uv.fs_realpath(cargo) ~= home
-    leptos = rust and (file_contains(cargo .. '/Cargo.lock', 'name = "leptos"') or file_contains(cargo .. '/Cargo.toml', 'leptos'))
-  end
-
-  if rust then
-    groups[#groups + 1] = 'rust'
-  end
-
-  if leptos then
-    groups[#groups + 1] = 'leptos'
-  end
-
-  groups[#groups + 1] = 'project'
-
-  if cwd:find('urania', 1, true) then
-    groups[#groups + 1] = 'urania'
-  end
-
-  if cwd:find('kleio', 1, true) then
-    groups[#groups + 1] = 'kleio'
-  end
-
-  return groups
-end
-
------------------------------------------------------------------------
 -- lazy.nvim plugin specification
 -----------------------------------------------------------------------
 
@@ -212,15 +133,11 @@ return {
   },
 
   ---------------------------------------------------------------------
-  -- CodeCompanion setup and agent system prompt integration
+  -- CodeCompanion setup
   ---------------------------------------------------------------------
 
   config = function(_, opts)
-    local extend = opts.interactions.chat.opts.system_prompt
-
-    local cc = require 'codecompanion'
-
-    cc.setup(opts)
+    require('codecompanion').setup(opts)
 
     -- Markdown prompt compatibility correction: wrap parser.messages
     -- only when the installed CodeCompanion truncates H1/H2 drafts.
@@ -235,96 +152,8 @@ return {
     parser_compat.install()
     parser_compat.define_command()
 
-    -- The built-in agent group can suppress the standard chat system
-    -- prompt. Preserve its original instructions and append the Glimmer
-    -- instructions when that suppression is active.
-    local agent = require('codecompanion.config').interactions.chat.tools.groups.agent
-
-    local original = agent.system_prompt
-
-    agent.system_prompt = function(group, ctx)
-      local base = original(group, ctx)
-
-      local adapter = ctx and ctx.adapter
-
-      local name = type(adapter) == 'table' and adapter.name or adapter
-
-      if name ~= 'glimmer' or not agent.opts.ignore_system_prompt then
-        return base
-      end
-
-      return extend {
-        adapter = {
-          name = 'glimmer',
-        },
-
-        default_system_prompt = base,
-      }
-    end
-
-    -- Glimmer chats do not attach MCP server tools automatically: the
-    -- default firefox-devtools server adds 37 browser tools (about 20 KB
-    -- of schemas) to every request. Servers still start globally, so a
-    -- Glimmer chat can opt in with @{mcp:<server>}. Other adapters are
-    -- unchanged. Skipping here, rather than removing the group later,
-    -- matters: ToolRegistry:remove_group clears the agent group's
-    -- ignore_system_prompt flag and re-adds the standard system prompt.
-    local chat_helpers = require 'codecompanion.interactions.chat.helpers'
-    local start_mcp_servers = chat_helpers.start_mcp_servers
-
-    if type(start_mcp_servers) == 'function' then
-      chat_helpers.start_mcp_servers = function(chat, ...)
-        if navigation.allowed_adapter(chat) then
-          return
-        end
-
-        return start_mcp_servers(chat, ...)
-      end
-    end
-
-    -------------------------------------------------------------------
-    -- Verify the actual chat system message
-    -------------------------------------------------------------------
-
-    vim.api.nvim_create_user_command('GlimmerPromptCheck', function()
-      local chat = cc.buf_get_chat(vim.api.nvim_get_current_buf())
-
-      if not chat then
-        print 'Run inside a CodeCompanion chat.'
-        return
-      end
-
-      local parts = {}
-
-      for _, m in ipairs(chat.messages or {}) do
-        if m.role == 'system' and type(m.content) == 'string' then
-          parts[#parts + 1] = m.content
-        end
-      end
-
-      local s = table.concat(parts, '\n')
-
-      local function has(text)
-        return text ~= '' and s:find(text, 1, true) ~= nil
-      end
-
-      vim.print {
-        adapter = chat.adapter.name,
-        bytes = #s,
-
-        agent = has 'You are an automated coding agent',
-
-        markdown = has(require('config.glimmer_tools').instructions() or ''),
-
-        regex = has 'is_regexp',
-
-        navigation = has 'use project_map for layout',
-
-        snapshot = has 'Project snapshot (filtered)',
-      }
-    end, {
-      force = true,
-    })
+    -- Glimmer patches of CodeCompanion internals (agent prompt, MCP).
+    glimmer.install()
   end,
 
   init = function()
@@ -366,36 +195,10 @@ return {
     })
 
     -------------------------------------------------------------------
-    -- Glimmer tool-call statistics
+    -- Glimmer autocmds and commands
     -------------------------------------------------------------------
 
-    -- Count finished tool calls per Glimmer chat for :GlimmerStats. The
-    -- orchestrator sets tools.status for this call before firing the
-    -- event. Only a SHA-256 digest of the name and arguments is passed
-    -- on, to detect identical repeated calls; arguments are not stored.
-    vim.api.nvim_create_autocmd('User', {
-      pattern = 'CodeCompanionToolFinished',
-      group = vim.api.nvim_create_augroup('GlimmerToolStats', { clear = true }),
-
-      callback = function(args)
-        local data = args.data or {}
-
-        if type(data.name) ~= 'string' or type(data.bufnr) ~= 'number' then
-          return
-        end
-
-        local ok, chat = pcall(require('codecompanion').buf_get_chat, data.bufnr)
-
-        if not ok or not navigation.allowed_adapter(chat) then
-          return
-        end
-
-        local digest_ok, digest = pcall(vim.fn.sha256, data.name .. '\0' .. vim.inspect(data.args or {}))
-        local status = chat.tools and chat.tools.status
-
-        pcall(require('config.glimmer_stats').record_tool, data.bufnr, data.name, status ~= 'error', digest_ok and digest or nil)
-      end,
-    })
+    glimmer.setup()
 
     -------------------------------------------------------------------
     -- Chat-level error handling
@@ -416,29 +219,6 @@ return {
 
         local chat = require('codecompanion').buf_get_chat(bufnr)
 
-        navigation.bind(chat)
-
-        -- Drop retained request statistics when the chat is
-        -- permanently destroyed, so they cannot outlive the buffer.
-        if chat then
-          chat:add_callback('on_closed', function(c)
-            local ok, stats = pcall(require, 'config.glimmer_stats')
-
-            if ok and type(stats) == 'table' and type(stats.clear) == 'function' then
-              pcall(stats.clear, c.bufnr)
-            end
-          end)
-
-          -- Size of each tool output added to a Glimmer chat, for
-          -- :GlimmerStats. Reads the output's length only and never
-          -- modifies it (CodeCompanion reads the table back afterwards).
-          chat:add_callback('on_tool_output', function(c, output)
-            if navigation.allowed_adapter(c) and type(output) == 'table' and type(output.tool) == 'string' and type(output.content) == 'string' then
-              pcall(require('config.glimmer_stats').record_tool_output, c.bufnr, output.tool, #output.content)
-            end
-          end)
-        end
-
         if not chat or type(chat.add_callback) ~= 'function' then
           return
         end
@@ -452,103 +232,8 @@ return {
     })
 
     -------------------------------------------------------------------
-    -- Glimmer adapter approval mode
-    -------------------------------------------------------------------
-
-    vim.api.nvim_create_autocmd('User', {
-      pattern = 'CodeCompanionChatAdapter',
-
-      group = vim.api.nvim_create_augroup('CodeCompanionGlimmerApprovals', { clear = true }),
-
-      callback = function(args)
-        require('config.glimmer_tools').on_chat_adapter(args)
-      end,
-    })
-
-    -------------------------------------------------------------------
     -- Diagnostic commands
     -------------------------------------------------------------------
-
-    vim.api.nvim_create_user_command('GlimmerOutputCheck', function()
-      local chat = require('codecompanion').buf_get_chat(vim.api.nvim_get_current_buf())
-
-      if not navigation.allowed_adapter(chat) then
-        print 'Run inside a Glimmer chat.'
-        return
-      end
-
-      vim.print(navigation.output_report(chat))
-    end, {
-      desc = 'Check Glimmer output delivery',
-      force = true,
-    })
-
-    vim.api.nvim_create_user_command('GlimmerNavCheck', function(cmd)
-      navigation.check(cmd.args)
-    end, {
-      desc = 'Check Glimmer navigation with an optional Rust path',
-      nargs = '?',
-      force = true,
-    })
-
-    vim.api.nvim_create_user_command('GlimmerStats', function()
-      local chat = require('codecompanion').buf_get_chat(vim.api.nvim_get_current_buf())
-
-      if not navigation.allowed_adapter(chat) then
-        print 'Run inside a Glimmer chat.'
-        return
-      end
-
-      local ok, report = pcall(require('config.glimmer_instrumentation').format_report, chat.bufnr)
-
-      if not ok then
-        print 'Request statistics are unavailable.'
-        return
-      end
-
-      -- Long reports overflow the message area, so open a scratch
-      -- buffer below; q closes it and the buffer is wiped when hidden.
-      local lines = vim.split(report, '\n', { plain = true })
-
-      vim.cmd 'botright new'
-
-      local buf = vim.api.nvim_get_current_buf()
-
-      vim.bo[buf].buftype = 'nofile'
-      vim.bo[buf].bufhidden = 'wipe'
-      vim.bo[buf].swapfile = false
-      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-      vim.bo[buf].modifiable = false
-      pcall(vim.api.nvim_buf_set_name, buf, 'glimmer-stats-' .. chat.bufnr .. '-' .. buf)
-      vim.api.nvim_win_set_height(0, math.min(#lines + 1, math.max(5, math.floor(vim.o.lines / 3))))
-      vim.keymap.set('n', 'q', '<cmd>close<cr>', { buffer = buf, nowait = true, desc = 'Close Glimmer statistics' })
-    end, {
-      desc = 'Show request statistics for the current Glimmer chat',
-      force = true,
-    })
-
-    vim.api.nvim_create_user_command('GlimmerStatsClear', function()
-      local chat = require('codecompanion').buf_get_chat(vim.api.nvim_get_current_buf())
-
-      if not navigation.allowed_adapter(chat) then
-        print 'Run inside a Glimmer chat.'
-        return
-      end
-
-      local ok, stats = pcall(require, 'config.glimmer_stats')
-
-      if not ok or type(stats) ~= 'table' or type(stats.clear) ~= 'function' then
-        print 'Request statistics are unavailable.'
-        return
-      end
-
-      local removed = stats.clear(chat.bufnr)
-
-      print(string.format('Cleared %d request statistic(s) for this chat.', removed))
-    end, {
-      desc = 'Clear request statistics for the current Glimmer chat',
-      force = true,
-    })
 
     vim.api.nvim_create_user_command('CodeCompanionTestError', function()
       show_error('TEST: OpenAI request failed: HTTP 429\n\n' .. 'This is a local display test. No API request was made.\n' .. 'Code: insufficient_quota')
@@ -627,17 +312,7 @@ return {
       '<leader>mg',
 
       function()
-        local previous = vim.api.nvim_get_current_buf()
-
-        require('codecompanion').chat {
-          params = {
-            adapter = 'glimmer',
-          },
-
-          approval_mode = 'ask',
-        }
-
-        navigation.prefill(previous)
+        glimmer.open_chat()
       end,
 
       mode = 'n',
@@ -785,57 +460,7 @@ return {
         ---------------------------------------------------------------
 
         glimmer = function()
-          local adapter = require('codecompanion.adapters').extend('openai_compatible', {
-            name = 'glimmer',
-            formatted_name = 'Glimmer',
-
-            env = {
-              url = 'http://127.0.0.1:18080',
-              chat_url = '/v1/chat/completions',
-              models_endpoint = '/v1/models',
-              api_key = 'file:~/.config/codecompanion/glimmer-api-key',
-            },
-
-            opts = {
-              stream = true,
-              tools = true,
-              vision = false,
-            },
-
-            schema = {
-              model = {
-                default = 'muse-glimmer-1.5',
-
-                -- llama.cpp lists bare model ids, so CodeCompanion would
-                -- know no context window and never run its context
-                -- management for Glimmer. context_window is a working
-                -- budget, not the server limit: CodeCompanion clears tool
-                -- results older than three user turns at 65% of it and
-                -- compacts the chat at 85%. max_prompt_tokens is the real
-                -- server limit minus generation headroom; CodeCompanion
-                -- refuses to send above it. A fixed list also avoids
-                -- querying /v1/models.
-                choices = {
-                  ['muse-glimmer-1.5'] = {
-                    formatted_name = 'Muse-Glimmer 1.5',
-
-                    meta = {
-                      context_window = GLIMMER_WORKING_CONTEXT,
-                      max_prompt_tokens = GLIMMER_MAX_PROMPT_TOKENS,
-                    },
-                  },
-                },
-              },
-            },
-          })
-
-          -- Request statistics: install the proven opts.request hook
-          -- (idempotent). The handler wraps the actions of the default
-          -- Client:request exactly once and restores the hook even on
-          -- error; only Glimmer adapters carry it.
-          require('config.glimmer_instrumentation').install_request_handler(adapter)
-
-          return adapter
+          return glimmer.adapter()
         end,
       },
     },
@@ -892,17 +517,7 @@ return {
 
         opts = {
           system_prompt = function(ctx)
-            local adapter = ctx.adapter
-
-            if adapter and adapter.name == 'glimmer' then
-              local extra = require('config.glimmer_tools').instructions()
-
-              local ok, brief = pcall(navigation.brief)
-
-              return ctx.default_system_prompt .. '\n\n' .. (extra or '') .. (ok and '\n\n' .. brief or '')
-            end
-
-            return ctx.default_system_prompt
+            return glimmer.system_prompt(ctx)
           end,
         },
 
@@ -910,7 +525,7 @@ return {
         -- Tool registration and approval policy
         -----------------------------------------------------------------
 
-        tools = navigation.register {
+        tools = glimmer.register_tools {
           opts = {
             default_tools = {
               'agent',
@@ -923,37 +538,37 @@ return {
 
           ['read_file'] = {
             opts = {
-              require_approval_before = glimmer_hook('read_file', true),
+              require_approval_before = glimmer.approval('read_file', true),
             },
           },
 
           ['grep_search'] = {
             opts = {
-              require_approval_before = glimmer_hook('grep_search', true),
+              require_approval_before = glimmer.approval('grep_search', true),
             },
           },
 
           ['file_search'] = {
             opts = {
-              require_approval_before = glimmer_hook('file_search', nil),
+              require_approval_before = glimmer.approval('file_search', nil),
             },
           },
 
           ['get_changed_files'] = {
             opts = {
-              require_approval_before = glimmer_hook('get_changed_files', nil),
+              require_approval_before = glimmer.approval('get_changed_files', nil),
             },
           },
 
           ['get_diagnostics'] = {
             opts = {
-              require_approval_before = glimmer_hook('get_diagnostics', nil),
+              require_approval_before = glimmer.approval('get_diagnostics', nil),
             },
           },
 
           ['run_command'] = {
             opts = {
-              require_approval_before = glimmer_hook('run_command', true),
+              require_approval_before = glimmer.approval('run_command', true),
 
               safe_commands = {
                 'pwd',
@@ -1059,44 +674,14 @@ return {
 
       opts = {
         chat = {
-          -- Other adapters load every autoload group. Glimmer chats load
-          -- the language groups only for projects that use them (see
-          -- rule_groups) and add them here, because autoload() is not
-          -- told which adapter the chat uses. Any failure falls back to
-          -- CodeCompanion loading the full autoload set.
+          -- Glimmer chats load only relevant language groups; see
+          -- config.glimmer rules_enabled and rule_groups.
           enabled = function(chat)
-            if not navigation.allowed_adapter(chat) then
-              return true
-            end
-
-            local ok, err = pcall(function()
-              local rules = require 'codecompanion.interactions.shared.rules'
-              local groups = require('codecompanion.config').rules
-
-              for _, name in ipairs(rule_groups { glimmer = true }) do
-                local group = groups[name]
-
-                if group then
-                  rules.add_to_chat_from_config(chat, {
-                    name = name,
-                    opts = group.opts,
-                    parser = group.parser,
-                    files = group.files,
-                  })
-                end
-              end
-            end)
-
-            if not ok then
-              vim.notify('Glimmer rules fallback (loading all groups): ' .. tostring(err), vim.log.levels.WARN)
-              return true
-            end
-
-            return false
+            return glimmer.rules_enabled(chat)
           end,
 
           autoload = function()
-            return rule_groups { glimmer = false }
+            return glimmer.rule_groups { glimmer = false }
           end,
         },
       },
