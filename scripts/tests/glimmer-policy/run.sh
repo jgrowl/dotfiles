@@ -57,6 +57,20 @@ tripwire "approval modes can be reset per chat" \
   interactions/chat/tools/approvals.lua 'function Approvals:reset(bufnr)'
 tripwire "edits skip the diff review only when approved or diffs are disabled" \
   interactions/chat/tools/builtin/helpers/diff.lua 'if opts.approved or diff_enabled == false or opts.require_confirmation_after == false then'
+tripwire "rules enabled() is called with the chat (Glimmer rule groups)" \
+  interactions/shared/rules/helpers.lua 'return enabled(chat)'
+tripwire "rules can be added to a chat from a group config (Glimmer rule groups)" \
+  interactions/shared/rules/init.lua 'function Rules.add_to_chat_from_config(chat, args)'
+tripwire "default MCP servers attach through helpers.start_mcp_servers (Glimmer skips it)" \
+  interactions/chat/init.lua 'helpers.start_mcp_servers(chat, servers_to_add)'
+tripwire "ToolFinished event carries the tool name (Glimmer tool statistics)" \
+  interactions/chat/tools/orchestrator.lua 'utils.fire("ToolFinished", {'
+tripwire "tool output is dispatched to on_tool_output callbacks (Glimmer output sizes)" \
+  interactions/chat/init.lua 'self:dispatch("on_tool_output", tool_output)'
+tripwire "tool errors set tools.status before the tool is finalized (Glimmer tool statistics)" \
+  interactions/chat/tools/orchestrator.lua 'self.tools.status = self.tools.constants.STATUS_ERROR'
+tripwire "default MCP servers also start globally (@{mcp:...} opt-in stays available)" \
+  interactions/chat/init.lua 'require("codecompanion.mcp").start_servers()'
 
 # --- workspaces ---------------------------------------------------------------
 gitq() { git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main "$@"; }

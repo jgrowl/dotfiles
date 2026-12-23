@@ -131,6 +131,62 @@ local function glimmer_hook(tool_name, original)
 end
 
 -----------------------------------------------------------------------
+-- Rule groups
+-----------------------------------------------------------------------
+
+-- True when the file exists, is at most 8 MiB, and contains `needle`.
+local function file_contains(path, needle)
+  local stat = vim.uv.fs_stat(path)
+
+  if not stat or stat.type ~= 'file' or stat.size > 8 * 1024 * 1024 then
+    return false
+  end
+
+  local ok, lines = pcall(vim.fn.readfile, path)
+
+  return ok and table.concat(lines, '\n'):find(needle, 1, true) ~= nil
+end
+
+-- Rule groups for a new chat, in load order. Other adapters keep every
+-- language group. Glimmer gets rust only inside a Cargo project and
+-- leptos only when that project's lockfile or manifest names leptos,
+-- so unrelated work (for example this Lua configuration) does not
+-- carry about 30 KB of irrelevant Rust and Leptos rules per request.
+local function rule_groups(opts)
+  local cwd = vim.fn.getcwd()
+  local groups = { 'global', 'coding' }
+  local rust, leptos = true, true
+
+  if opts.glimmer then
+    local home = vim.uv.fs_realpath(vim.fn.expand '~')
+    local cargo = vim.fs.root(cwd, 'Cargo.toml')
+
+    rust = cargo ~= nil and vim.uv.fs_realpath(cargo) ~= home
+    leptos = rust and (file_contains(cargo .. '/Cargo.lock', 'name = "leptos"') or file_contains(cargo .. '/Cargo.toml', 'leptos'))
+  end
+
+  if rust then
+    groups[#groups + 1] = 'rust'
+  end
+
+  if leptos then
+    groups[#groups + 1] = 'leptos'
+  end
+
+  groups[#groups + 1] = 'project'
+
+  if cwd:find('urania', 1, true) then
+    groups[#groups + 1] = 'urania'
+  end
+
+  if cwd:find('kleio', 1, true) then
+    groups[#groups + 1] = 'kleio'
+  end
+
+  return groups
+end
+
+-----------------------------------------------------------------------
 -- lazy.nvim plugin specification
 -----------------------------------------------------------------------
 
@@ -191,6 +247,26 @@ return {
 
         default_system_prompt = base,
       }
+    end
+
+    -- Glimmer chats do not attach MCP server tools automatically: the
+    -- default firefox-devtools server adds 37 browser tools (about 20 KB
+    -- of schemas) to every request. Servers still start globally, so a
+    -- Glimmer chat can opt in with @{mcp:<server>}. Other adapters are
+    -- unchanged. Skipping here, rather than removing the group later,
+    -- matters: ToolRegistry:remove_group clears the agent group's
+    -- ignore_system_prompt flag and re-adds the standard system prompt.
+    local chat_helpers = require 'codecompanion.interactions.chat.helpers'
+    local start_mcp_servers = chat_helpers.start_mcp_servers
+
+    if type(start_mcp_servers) == 'function' then
+      chat_helpers.start_mcp_servers = function(chat, ...)
+        if navigation.allowed_adapter(chat) then
+          return
+        end
+
+        return start_mcp_servers(chat, ...)
+      end
     end
 
     -------------------------------------------------------------------
@@ -277,6 +353,38 @@ return {
     })
 
     -------------------------------------------------------------------
+    -- Glimmer tool-call statistics
+    -------------------------------------------------------------------
+
+    -- Count finished tool calls per Glimmer chat for :GlimmerStats. The
+    -- orchestrator sets tools.status for this call before firing the
+    -- event. Only a SHA-256 digest of the name and arguments is passed
+    -- on, to detect identical repeated calls; arguments are not stored.
+    vim.api.nvim_create_autocmd('User', {
+      pattern = 'CodeCompanionToolFinished',
+      group = vim.api.nvim_create_augroup('GlimmerToolStats', { clear = true }),
+
+      callback = function(args)
+        local data = args.data or {}
+
+        if type(data.name) ~= 'string' or type(data.bufnr) ~= 'number' then
+          return
+        end
+
+        local ok, chat = pcall(require('codecompanion').buf_get_chat, data.bufnr)
+
+        if not ok or not navigation.allowed_adapter(chat) then
+          return
+        end
+
+        local digest_ok, digest = pcall(vim.fn.sha256, data.name .. '\0' .. vim.inspect(data.args or {}))
+        local status = chat.tools and chat.tools.status
+
+        pcall(require('config.glimmer_stats').record_tool, data.bufnr, data.name, status ~= 'error', digest_ok and digest or nil)
+      end,
+    })
+
+    -------------------------------------------------------------------
     -- Chat-level error handling
     -------------------------------------------------------------------
 
@@ -305,6 +413,15 @@ return {
 
             if ok and type(stats) == 'table' and type(stats.clear) == 'function' then
               pcall(stats.clear, c.bufnr)
+            end
+          end)
+
+          -- Size of each tool output added to a Glimmer chat, for
+          -- :GlimmerStats. Reads the output's length only and never
+          -- modifies it (CodeCompanion reads the table back afterwards).
+          chat:add_callback('on_tool_output', function(c, output)
+            if navigation.allowed_adapter(c) and type(output) == 'table' and type(output.tool) == 'string' and type(output.content) == 'string' then
+              pcall(require('config.glimmer_stats').record_tool_output, c.bufnr, output.tool, #output.content)
             end
           end)
         end
@@ -894,32 +1011,44 @@ return {
 
       opts = {
         chat = {
-          enabled = true,
+          -- Other adapters load every autoload group. Glimmer chats load
+          -- the language groups only for projects that use them (see
+          -- rule_groups) and add them here, because autoload() is not
+          -- told which adapter the chat uses. Any failure falls back to
+          -- CodeCompanion loading the full autoload set.
+          enabled = function(chat)
+            if not navigation.allowed_adapter(chat) then
+              return true
+            end
+
+            local ok, err = pcall(function()
+              local rules = require 'codecompanion.interactions.shared.rules'
+              local groups = require('codecompanion.config').rules
+
+              for _, name in ipairs(rule_groups { glimmer = true }) do
+                local group = groups[name]
+
+                if group then
+                  rules.add_to_chat_from_config(chat, {
+                    name = name,
+                    opts = group.opts,
+                    parser = group.parser,
+                    files = group.files,
+                  })
+                end
+              end
+            end)
+
+            if not ok then
+              vim.notify('Glimmer rules fallback (loading all groups): ' .. tostring(err), vim.log.levels.WARN)
+              return true
+            end
+
+            return false
+          end,
 
           autoload = function()
-            local cwd = vim.fn.getcwd()
-
-            local groups = {
-              'global',
-              'coding',
-              'rust',
-              'leptos',
-              'project',
-            }
-
-            local is_urania = cwd:find('urania', 1, true) ~= nil
-
-            local is_kleio = cwd:find('kleio', 1, true) ~= nil
-
-            if is_urania then
-              table.insert(groups, 'urania')
-            end
-
-            if is_kleio then
-              table.insert(groups, 'kleio')
-            end
-
-            return groups
+            return rule_groups { glimmer = false }
           end,
         },
       },
