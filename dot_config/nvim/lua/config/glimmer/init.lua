@@ -62,9 +62,9 @@ M.AUTO_CONTINUE_MAX = 2
 -- strength" line (8, 32, 256, 512) in the system prompt; llama.cpp
 -- rejects any other value. Benchmark (scripts/glimmer-eval, two runs per
 -- level): high answered as correctly as xhigh with about the same
--- citation accuracy (84-92% vs 92-94% exact) in 25-35% less time;
--- medium and low were faster again but cited lines less precisely and
--- followed the citation format less reliably. Override per session with
+-- citation accuracy (91-92% vs 92-94% exact) in 25-35% less time;
+-- medium and low were faster again but less consistent, with some
+-- citations 17 to 48 lines away. Override per session with
 -- :Glimmer reasoning, or set vim.g.glimmer_reasoning_effort.
 M.REASONING_EFFORTS = { 'low', 'medium', 'high', 'xhigh' }
 M.DEFAULT_REASONING_EFFORT = 'high'
