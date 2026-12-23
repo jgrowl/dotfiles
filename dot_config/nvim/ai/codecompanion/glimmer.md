@@ -72,7 +72,7 @@ tools whenever they adequately answer the question.
 | Cargo workspace membership | `cargo_workspace` |
 | Source lines for inspection and citation (1-based, numbered) | `read_numbered` |
 | Text, configuration, and pattern searches (matching lines, numbered) | `grep_numbered` |
-| Exact unnumbered source for editing | `read_file` |
+| Whole files, or files outside navigation (numbered; omit the line-number prefix when copying text into an edit) | `read_file` |
 | Search locations in files navigation cannot read | `grep_search` |
 | File discovery | `file_search` |
 | Uncommitted changes | `get_changed_files` |
@@ -99,10 +99,11 @@ map does not prove absence from the repository.
 These notes supplement the tool descriptions and the
 navigation brief; they do not replace them.
 
-- Navigation lines (`rust_structure`, `code_nav`,
-  `read_numbered`, `grep_numbered`) are 1-based. `read_file`
-  ranges are 0-based and inclusive. Convert when transferring
-  locations to `read_file`.
+- Line numbers in all tool output are 1-based and can be
+  cited directly: `read_file` results are numbered like
+  `read_numbered`. Only `read_file`'s `start_line` and
+  `end_line` arguments are 0-based; prefer `read_numbered`
+  for ranges.
 - Location-based `code_nav` calls take a project-relative
   `path`, a 1-based `line`, and the exact identifier alone (no
   module prefix, parentheses, or `fn`); add `occurrence` when

@@ -372,29 +372,32 @@ local ok_all, err_all = xpcall(function()
   local huge = lines_of(PROJ .. '/src/huge.rs')
   local r1 = call(pchat, 'read_file', { filepath = 'src/huge.rs' })
   local rl = vim.split(r1 or '', '\n', { plain = true })
-  local k = tonumber((rl[1] or ''):match '^Read file `src/huge.rs` from lines 0 %- (%d+) %(2000 lines total%):$')
+  local header_tail = ' of 2000, numbered 1-based (read_file start_line/end_line arguments are 0-based):'
+  local k = tonumber((rl[1] or ''):match('^Read file `src/huge.rs`: lines 1%-(%d+)' .. vim.pesc(header_tail) .. '$'))
   -- CodeCompanion picks the fence length (currently four backticks).
   local fence = (rl[2] or ''):match '^(```+)rs$'
   local body_ok = k ~= nil and fence ~= nil and rl[#rl - 1] == fence
-  for i = 0, (k or -1) do
-    body_ok = body_ok and rl[i + 3] == huge[i + 1]
+  for n = 1, (k or 0) do
+    body_ok = body_ok and rl[n + 2] == n .. ' | ' .. huge[n]
   end
-  say('L1 read_file of a ' .. #table.concat(huge, '\n') .. '-byte file returned ' .. #(r1 or '') .. ' bytes, lines 0 - ' .. tostring(k))
-  check(r1 and #r1 <= limit and body_ok, 'L1 large read_file cut on complete lines with header and fence intact', r1 and #r1)
-  check(k and rl[#rl] == string.format('[Output limited to 16 KB in Glimmer chats: returned lines 0 - %d (0-based) of the requested 0 - 1999. Continue with read_file start_line=%d, or read_numbered start_line=%d (1-based).]', k, k + 1, k + 2),
+  say('L1 read_file of a ' .. #table.concat(huge, '\n') .. '-byte file returned ' .. #(r1 or '') .. ' bytes, lines 1-' .. tostring(k))
+  check(r1 and #r1 <= limit and body_ok, 'L1 large read_file is numbered 1-based and cut on complete lines with header and fence intact', r1 and #r1)
+  check(k and rl[#rl] == string.format('[Output limited to 16 KB in Glimmer chats: returned lines 1-%d of the requested 1-2000 (1-based). Continue with read_numbered start_line=%d, or read_file start_line=%d (0-based).]', k, k + 1, k),
     'L1 notice gives the returned range and both continuation forms', rl[#rl])
-  local r2 = call(pchat, 'read_file', { filepath = 'src/huge.rs', start_line = k + 1 })
+  local r2 = call(pchat, 'read_file', { filepath = 'src/huge.rs', start_line = k })
   local r2l = vim.split(r2 or '', '\n', { plain = true })
-  check(r2 and r2l[1]:find('from lines ' .. (k + 1) .. ' %- ') and r2l[3] == huge[k + 2], 'L2 continuing from the notice resumes at the next line', r2l[1])
+  check(r2 and r2l[1]:find('lines ' .. (k + 1) .. '%-') and r2l[3] == (k + 1) .. ' | ' .. huge[k + 1], 'L2 continuing from the notice resumes at the next line', r2l[1])
   local r3 = call(pchat, 'read_file', { filepath = 'src/huge.rs', start_line = 0, end_line = 2 })
-  check(r3 == 'Read file `src/huge.rs` from lines 0 - 2 (2000 lines total):\n' .. tostring(fence) .. 'rs\n' .. huge[1] .. '\n' .. huge[2] .. '\n' .. huge[3] .. '\n' .. tostring(fence),
-    'L3 small read_file results are unchanged', r3)
+  check(r3 == 'Read file `src/huge.rs`: lines 1-3' .. header_tail .. '\n' .. tostring(fence) .. 'rs\n1 | ' .. huge[1] .. '\n2 | ' .. huge[2] .. '\n3 | ' .. huge[3] .. '\n' .. tostring(fence),
+    'L3 small read_file results are numbered and not cut', r3)
+  local other_rf = call(other, 'read_file', { filepath = PROJ .. '/src/huge.rs', start_line = 0, end_line = 0 }, 'accept')
+  check(other_rf and other_rf:find('from lines 0 %- 0') and not other_rf:find('1 | ', 1, true), 'L3b read_file in other chats is unchanged', other_rf and other_rf:sub(1, 80))
   local plain = 'not a read_file result ' .. string.rep('x', limit * 2)
   local fenced = 'Read file `a.md` from lines 0 - 2 (3 lines total):\n````md\n' .. string.rep('a', limit) .. '\n```inner\n' .. string.rep('b', 10) .. '\n````'
-  local cut4 = glimmer.limit_read_file(fenced, limit)
-  check(glimmer.limit_read_file(plain, limit) == plain, 'L4 output not in read_file format is left unchanged')
-  check(cut4:find('^Read file `a.md` from lines 0 %- %-1') and cut4:find('\n````\n%[Output limited') ~= nil and not cut4:find('aaaa', 1, true),
-    'L4 four-backtick fences are preserved; a first line larger than the limit is reported, not shown', cut4:sub(1, 120))
+  local cut4 = glimmer.format_read_file(fenced, limit)
+  check(glimmer.format_read_file(plain, limit) == plain, 'L4 output not in read_file format is left unchanged')
+  check(cut4:find('^Read file `a.md`: lines 1%-3 ') and cut4:find('\n1 | %[line 1 not displayed: too large %(16384 bytes%)%]\n2 | ```inner\n3 | bbbbbbbbbb\n````$') ~= nil and not cut4:find('aaaa', 1, true),
+    'L4 four-backtick fences are preserved; a first line larger than the limit is reported, not shown', cut4)
   local rs = require('config.glimmer_stats').tool_summary(pchat.bufnr)
   check(rs and rs.by_name.read_file and rs.by_name.read_file.max_output_bytes <= limit, 'L5 statistics record the limited size', rs and rs.by_name.read_file and rs.by_name.read_file.max_output_bytes)
 
