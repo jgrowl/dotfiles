@@ -322,6 +322,38 @@ local ok_all, err_all = xpcall(function()
   local og = call(other, 'grep_numbered', { query = 'alpha' }, 'accept')
   check(og and og:find('restricted to Glimmer', 1, true), 'G11 non-Glimmer grep_numbered refused', og)
 
+  -- read_file output limit in Glimmer chats (real read_file tool).
+  local glimmer = require 'config.glimmer'
+  local limit = glimmer.READ_FILE_LIMIT
+  local huge = lines_of(PROJ .. '/src/huge.rs')
+  local r1 = call(pchat, 'read_file', { filepath = 'src/huge.rs' })
+  local rl = vim.split(r1 or '', '\n', { plain = true })
+  local k = tonumber((rl[1] or ''):match '^Read file `src/huge.rs` from lines 0 %- (%d+) %(2000 lines total%):$')
+  -- CodeCompanion picks the fence length (currently four backticks).
+  local fence = (rl[2] or ''):match '^(```+)rs$'
+  local body_ok = k ~= nil and fence ~= nil and rl[#rl - 1] == fence
+  for i = 0, (k or -1) do
+    body_ok = body_ok and rl[i + 3] == huge[i + 1]
+  end
+  say('L1 read_file of a ' .. #table.concat(huge, '\n') .. '-byte file returned ' .. #(r1 or '') .. ' bytes, lines 0 - ' .. tostring(k))
+  check(r1 and #r1 <= limit and body_ok, 'L1 large read_file cut on complete lines with header and fence intact', r1 and #r1)
+  check(k and rl[#rl] == string.format('[Output limited to 16 KB in Glimmer chats: returned lines 0 - %d (0-based) of the requested 0 - 1999. Continue with read_file start_line=%d, or read_numbered start_line=%d (1-based).]', k, k + 1, k + 2),
+    'L1 notice gives the returned range and both continuation forms', rl[#rl])
+  local r2 = call(pchat, 'read_file', { filepath = 'src/huge.rs', start_line = k + 1 })
+  local r2l = vim.split(r2 or '', '\n', { plain = true })
+  check(r2 and r2l[1]:find('from lines ' .. (k + 1) .. ' %- ') and r2l[3] == huge[k + 2], 'L2 continuing from the notice resumes at the next line', r2l[1])
+  local r3 = call(pchat, 'read_file', { filepath = 'src/huge.rs', start_line = 0, end_line = 2 })
+  check(r3 == 'Read file `src/huge.rs` from lines 0 - 2 (2000 lines total):\n' .. tostring(fence) .. 'rs\n' .. huge[1] .. '\n' .. huge[2] .. '\n' .. huge[3] .. '\n' .. tostring(fence),
+    'L3 small read_file results are unchanged', r3)
+  local plain = 'not a read_file result ' .. string.rep('x', limit * 2)
+  local fenced = 'Read file `a.md` from lines 0 - 2 (3 lines total):\n````md\n' .. string.rep('a', limit) .. '\n```inner\n' .. string.rep('b', 10) .. '\n````'
+  local cut4 = glimmer.limit_read_file(fenced, limit)
+  check(glimmer.limit_read_file(plain, limit) == plain, 'L4 output not in read_file format is left unchanged')
+  check(cut4:find('^Read file `a.md` from lines 0 %- %-1') and cut4:find('\n````\n%[Output limited') ~= nil and not cut4:find('aaaa', 1, true),
+    'L4 four-backtick fences are preserved; a first line larger than the limit is reported, not shown', cut4:sub(1, 120))
+  local rs = require('config.glimmer_stats').tool_summary(pchat.bufnr)
+  check(rs and rs.by_name.read_file and rs.by_name.read_file.max_output_bytes <= limit, 'L5 statistics record the limited size', rs and rs.by_name.read_file and rs.by_name.read_file.max_output_bytes)
+
   -- Tool-call tallies recorded through the real ToolFinished event.
   local stats = require 'config.glimmer_stats'
   local rf1 = call(pchat, 'read_file', { filepath = 'src/missing.rs' })

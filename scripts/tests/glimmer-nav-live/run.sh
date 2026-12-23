@@ -39,6 +39,7 @@ ln -s /etc "$proj/link_out"
 for i in $(seq -w 1 40); do
   for j in $(seq 1 25); do echo "needle $i.$j"; done > "$proj/gen/file$i.txt"
 done
+for i in $(seq 0 1999); do printf 'let value_%d = %d; // padding padding padding\n' "$i" "$i"; done > "$proj/src/huge.rs"
 git -C "$proj" init -q
 
 out="$tmp/result.txt"

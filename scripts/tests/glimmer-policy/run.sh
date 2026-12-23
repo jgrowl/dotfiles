@@ -67,6 +67,10 @@ tripwire "context management triggers scale the model context_window (Glimmer bu
   interactions/chat/helpers/context.lua 'trigger = math.floor(trigger * context_window)'
 tripwire "the send limit prefers max_prompt_tokens over context_window (Glimmer budget)" \
   adapters/shared.lua 'fields = { "max_prompt_tokens", "context_window" }'
+tripwire "read_file results keep the header the Glimmer output limit parses" \
+  interactions/chat/tools/builtin/read_file.lua '"Read file `%s` from lines %s (%d lines total):\n%s",'
+tripwire "on_tool_output callbacks can adjust tool output (Glimmer read_file limit)" \
+  interactions/chat/init.lua 'local content = tool_output.content'
 tripwire "ToolFinished event carries the tool name (Glimmer tool statistics)" \
   interactions/chat/tools/orchestrator.lua 'utils.fire("ToolFinished", {'
 tripwire "tool output is dispatched to on_tool_output callbacks (Glimmer output sizes)" \

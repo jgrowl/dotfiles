@@ -39,6 +39,12 @@ M.WORKING_CONTEXT = 80000
 -- The server is configured for 524,288 tokens; keep generation headroom.
 M.MAX_PROMPT_TOKENS = 500000
 
+-- Largest read_file result kept in a Glimmer chat. Whole-file reads
+-- otherwise stay in the context for every later request (a 32 KB read
+-- added about 8K tokens to each step of a measured run). Longer results
+-- are cut on a line boundary with directions for continuing.
+M.READ_FILE_LIMIT = 16 * 1024
+
 ---True for chats using the Glimmer adapter.
 M.is_glimmer = navigation.allowed_adapter
 
@@ -131,6 +137,74 @@ end
 ---Add the navigation tools and the navigate group to a tools config.
 function M.register_tools(tools)
   return navigation.register(tools)
+end
+
+-----------------------------------------------------------------------
+-- read_file output limit
+-----------------------------------------------------------------------
+
+---Cut a read_file result to at most about `limit` bytes on a complete
+---line, keeping its header and code fence well formed and saying how to
+---continue. Results that fit, and anything not in the exact read_file
+---format, are returned unchanged.
+---@param content string
+---@param limit integer
+---@return string
+function M.limit_read_file(content, limit)
+  if type(content) ~= 'string' or #content <= limit then
+    return content
+  end
+
+  local lines = vim.split(content, '\n', { plain = true })
+  local path, first, last, total = (lines[1] or ''):match '^Read file `(.-)` from lines (%d+) %- (%d+) %((%d+) lines total%):$'
+  local fence = (lines[2] or ''):match '^(```+)'
+
+  if not path or not fence or lines[#lines] ~= fence or #lines < 4 then
+    return content
+  end
+
+  first, last = tonumber(first), tonumber(last)
+
+  -- Lines 3 .. #lines - 1 are file lines first .. last (0-based).
+  local notice_reserve = 400
+  local budget = limit - #lines[1] - #lines[2] - #fence - notice_reserve
+  local kept, used = {}, 0
+
+  for i = 3, #lines - 1 do
+    if used + #lines[i] + 1 > budget then
+      break
+    end
+
+    kept[#kept + 1] = lines[i]
+    used = used + #lines[i] + 1
+  end
+
+  if #kept == #lines - 3 then
+    return content
+  end
+
+  local returned_last = first + #kept - 1
+  local next_line = returned_last + 1
+
+  local out = {
+    string.format('Read file `%s` from lines %d - %d (%s lines total):', path, first, returned_last, total),
+    lines[2],
+  }
+
+  vim.list_extend(out, kept)
+  out[#out + 1] = fence
+  out[#out + 1] = string.format(
+    '[Output limited to %d KB in Glimmer chats: returned lines %d - %d (0-based) of the requested %d - %d. Continue with read_file start_line=%d, or read_numbered start_line=%d (1-based).]',
+    math.floor(limit / 1024),
+    first,
+    returned_last,
+    first,
+    last,
+    next_line,
+    next_line + 1
+  )
+
+  return table.concat(out, '\n')
 end
 
 -----------------------------------------------------------------------
@@ -558,11 +632,20 @@ function M.setup()
         end
       end)
 
-      -- Size of each tool output added to a Glimmer chat, for
-      -- :GlimmerStats. Reads the output's length only and never
-      -- modifies it (CodeCompanion reads the table back afterwards).
+      -- In Glimmer chats, limit read_file results (CodeCompanion reads
+      -- output.content back after this callback, which is its documented
+      -- way to adjust tool output), then record each output's size for
+      -- :Glimmer stats. Other tools' outputs are never modified.
       chat:add_callback('on_tool_output', function(c, output)
         if M.is_glimmer(c) and type(output) == 'table' and type(output.tool) == 'string' and type(output.content) == 'string' then
+          if output.tool == 'read_file' then
+            local ok, limited = pcall(M.limit_read_file, output.content, M.READ_FILE_LIMIT)
+
+            if ok and type(limited) == 'string' then
+              output.content = limited
+            end
+          end
+
           pcall(require('config.glimmer_stats').record_tool_output, c.bufnr, output.tool, #output.content)
         end
       end)

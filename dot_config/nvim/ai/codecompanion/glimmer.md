@@ -88,7 +88,8 @@ documentation, source omitted from structural extraction) and
 cite the line numbers it shows;
 read a whole file only when interactions or module-level
 configuration cannot be understood from excerpts, and do not
-re-read unchanged content. Reuse the initial filtered project
+re-read unchanged content. `read_file` results over 16 KB are
+cut, with directions for continuing; prefer targeted ranges. Reuse the initial filtered project
 snapshot when present; drill down with `project_map` instead
 of enumerating the whole repository. Absence from a project
 map does not prove absence from the repository.
