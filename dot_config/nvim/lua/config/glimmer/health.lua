@@ -76,6 +76,12 @@ local function check_reasoning_effort(glimmer, adapter)
     local note = effort == glimmer.DEFAULT_REASONING_EFFORT and ' (default)' or ''
     vim.health.ok('Reasoning effort: ' .. effort .. note .. '; change with :Glimmer reasoning')
   end
+
+  if vim.g.glimmer_warm_cache == false then
+    vim.health.info 'Prompt-cache warm-up is off (vim.g.glimmer_warm_cache = false).'
+  else
+    vim.health.ok 'Prompt-cache warm-up: <leader>mg sends the chat prefix ahead of the first message.'
+  end
 end
 
 local function check_integration()

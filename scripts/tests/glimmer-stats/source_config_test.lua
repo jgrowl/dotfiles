@@ -93,15 +93,15 @@ local function last_user_prompt(request_opts)
   for i = #decoded.messages, 1, -1 do
     local m = decoded.messages[i]
     if m.role == 'user' and type(m.content) == 'string' then
-      return m.content, decoded.reasoning_effort, resent, decoded.messages
+      return m.content, decoded.reasoning_effort, resent, decoded.messages, decoded
     end
   end
 end
 
 local function fake_post(request_opts)
-  local prompt, effort, resent, messages = last_user_prompt(request_opts)
+  local prompt, effort, resent, messages, body = last_user_prompt(request_opts)
   local script = transport.scripts[prompt]
-  transport.calls[#transport.calls + 1] = { prompt = prompt, url = request_opts.url, effort = effort, resent = resent, messages = messages }
+  transport.calls[#transport.calls + 1] = { prompt = prompt, url = request_opts.url, effort = effort, resent = resent, messages = messages, body = body }
   local state = { cancelled = false }
   local job = {
     args = { 'fake-transport' },
@@ -226,6 +226,49 @@ test(vim.fn.exists(':GlimmerStatsClear') == 2, 'source init registers :GlimmerSt
 -- ---------------------------------------------------------------------
 -- End-to-end through the real Chat path.
 -- ---------------------------------------------------------------------
+
+-- Prompt-cache warm-up: <leader>mg (open_chat) sends the chat's prefix
+-- once, silently, before the first message. Runs before any other chat
+-- exists, as a used Glimmer chat blocks warming.
+do
+  local glimmer_mod = require('config.glimmer')
+  local events = 0
+  local au = vim.api.nvim_create_autocmd('User', { pattern = 'CodeCompanionRequest*', callback = function() events = events + 1 end })
+  glimmer_mod.open_chat()
+  local wchat = cc.buf_get_chat(vim.api.nvim_get_current_buf())
+  wait_until(function() return #transport.calls >= 1 end, 3000)
+  local warm = transport.calls[1] or {}
+  test(#transport.calls == 1 and warm.prompt == '.' and warm.body and warm.body.max_tokens == 1 and warm.body.stream == nil,
+    'opening a Glimmer chat sends one non-streaming one-token warm-up request', #transport.calls)
+  test(events == 0 and #stats.recent(wchat.bufnr) == 0, 'the warm-up fires no request events and records no statistics', events)
+  transport.scripts['SOURCE-WARM-1'] = transport.scripts['SOURCE-GLIMMER-1']
+  local n = vim.api.nvim_buf_line_count(wchat.bufnr)
+  vim.api.nvim_buf_set_lines(wchat.bufnr, n - 1, n, false, { vim.api.nvim_buf_get_lines(wchat.bufnr, n - 1, n, false)[1] .. 'SOURCE-WARM-1' })
+  wchat:submit()
+  wait_until(function() return #transport.calls >= 2 end, 3000)
+  test(wait_completed(wchat), 'first request after the warm-up completed')
+  local real = transport.calls[2] or {}
+  local wm, rm = warm.messages or {}, real.messages or {}
+  local same = #wm == #rm and #wm > 1 and vim.deep_equal(vim.list_slice(wm, 1, #wm - 1), vim.list_slice(rm, 1, #rm - 1))
+  test(real.prompt == 'SOURCE-WARM-1' and same and vim.deep_equal(warm.body.tools, real.body.tools) and warm.body.reasoning_effort == real.body.reasoning_effort,
+    'the warm-up matches the first request up to its last message, tools and order included', #wm .. '/' .. #rm)
+  test(glimmer_mod.warm_cache(wchat) == false, 'a used chat is not warmed again')
+  vim.api.nvim_del_autocmd(au)
+  local before = #transport.calls
+  glimmer_mod.open_chat()
+  vim.wait(400)
+  test(#transport.calls == before, 'no warm-up while another Glimmer chat is in use (it would evict that chat\'s cache)')
+  local spare = cc.buf_get_chat(vim.api.nvim_get_current_buf())
+  wchat:close()
+  vim.g.glimmer_warm_cache = false
+  local fresh = cc.chat({ params = { adapter = 'glimmer' } })
+  test(glimmer_mod.warm_cache(fresh) == false and #transport.calls == before, 'vim.g.glimmer_warm_cache = false disables the warm-up')
+  vim.g.glimmer_warm_cache = nil
+  test(glimmer_mod.warm_cache(fresh) == true and #transport.calls == before + 1, 'with the used chat closed, a new chat is warmed again')
+  fresh:close()
+  spare:close()
+  transport.calls = {}
+end
 
 local chat = cc.chat({ params = { adapter = 'glimmer' }, user_prompt = 'SOURCE-GLIMMER-1', auto_submit = true })
 assert(type(chat) == 'table', 'glimmer chat created from source spec')

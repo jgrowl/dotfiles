@@ -533,11 +533,12 @@ end
 -- Chat entry point
 -----------------------------------------------------------------------
 
----Open a new Glimmer chat and prefill the navigate group.
+---Open a new Glimmer chat, prefill the navigate group and warm the
+---server's prompt cache.
 function M.open_chat()
   local previous = vim.api.nvim_get_current_buf()
 
-  require('codecompanion').chat {
+  local chat = require('codecompanion').chat {
     params = {
       adapter = M.ADAPTER,
     },
@@ -546,6 +547,103 @@ function M.open_chat()
   }
 
   navigation.prefill(previous)
+
+  -- prefill runs on the next tick; warm up after it.
+  vim.defer_fn(function()
+    pcall(M.warm_cache, chat)
+  end, 100)
+end
+
+-----------------------------------------------------------------------
+-- Prompt-cache warm-up
+-----------------------------------------------------------------------
+
+---Send a new Glimmer chat's fixed prompt prefix to the server, so the
+---first real request does not wait for it to be processed (about 9 s for
+---the ~13K-token system prompt, rules and tool definitions; llama.cpp
+---reuses a cached prefix). The request asks for one token and is silent:
+---no request events, no statistics. Returns true when it was sent.
+---
+---The server keeps one conversation's cache, so warming evicts the cache
+---of any chat in use: its next request would re-process its whole
+---history. A chat is therefore warmed only while no other open Glimmer
+---chat has been used.
+---
+---Only chats that hold nothing but their setup messages are warmed. The
+---prefilled @{navigate} mention adds the navigate group when the first
+---message is submitted; it is added now instead, through the same
+---registry call, so the warm-up carries the same tools in the same order
+---(the later mention is a no-op). vim.g.glimmer_warm_cache = false turns
+---this off.
+---@return boolean
+function M.warm_cache(chat)
+  if vim.g.glimmer_warm_cache == false or not M.is_glimmer(chat) or chat.current_request then
+    return false
+  end
+
+  local function used(c)
+    for _, message in ipairs(c.messages or {}) do
+      if not (message._meta and message._meta.tag) then
+        return true
+      end
+    end
+
+    return false
+  end
+
+  if used(chat) then
+    return false
+  end
+
+  for _, entry in ipairs(require('codecompanion').buf_get_chat() or {}) do
+    local other = entry.chat
+
+    if other ~= chat and M.is_glimmer(other) and (used(other) or other.current_request) then
+      return false
+    end
+  end
+
+  local last = vim.api.nvim_buf_get_lines(chat.bufnr, -2, -1, false)[1] or ''
+
+  if last:find('@{navigate}', 1, true) then
+    chat.tool_registry:add_group 'navigate'
+  end
+
+  -- The payload Chat:submit would build, plus a placeholder user message
+  -- after the shared prefix. Shallow copies, as map_roles mutates roles.
+  local messages = {}
+
+  for i, message in ipairs(chat.messages) do
+    messages[i] = vim.tbl_extend('force', {}, message)
+  end
+
+  messages[#messages + 1] = { role = require('codecompanion.config').constants.USER_ROLE, content = '.' }
+
+  local schemas = chat.tool_registry.schemas
+
+  local payload = {
+    messages = chat.adapter:map_roles(messages),
+    tools = (not vim.tbl_isempty(schemas) and { schemas } or {}),
+  }
+
+  -- A copy of the chat's adapter with the chat's settings, one token and
+  -- no streaming; the chat's own adapter is not modified.
+  local adapter = setmetatable(vim.tbl_extend('force', {}, chat.adapter), getmetatable(chat.adapter))
+
+  adapter.opts = vim.tbl_extend('force', {}, chat.adapter.opts or {}, { stream = false })
+  adapter.parameters = vim.deepcopy(chat.adapter.parameters or {})
+  adapter:map_schema_to_params(chat.settings)
+  adapter.parameters.stream = nil
+  adapter.parameters.stream_options = nil
+  adapter.parameters.max_tokens = 1
+
+  require('codecompanion.http').new({ adapter = adapter }):send(payload, {
+    silent = true,
+    on_done = function() end,
+    on_error = function() end,
+  })
+
+  return true
 end
 
 -----------------------------------------------------------------------

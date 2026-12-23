@@ -51,6 +51,10 @@ local ok, err = xpcall(function()
     error('unsupported level ' .. LEVEL)
   end
 
+  -- The run submits at once, so a prompt-cache warm-up would only add a
+  -- request; keep runs comparable with earlier ones.
+  vim.g.glimmer_warm_cache = false
+
   require('lazy').load { plugins = { 'codecompanion.nvim' } }
 
   -- Reject every approval prompt (see the header).

@@ -110,7 +110,7 @@ vim={
   return (b==20 or b==21 or b==22) and lua_file or root..'/'..f end,
  nvim_buf_get_offset=function()return 63 end},
  print=function(o)report=o end,
- schedule=function(cb)cb()end,
+ schedule=function(cb)cb()end, defer_fn=function(cb)cb()end,
  fs={basename=function()return'm'end,dir=function(path)local t={};for k,v in pairs(files)do local n=k:match('^'..path..'/([^/]+)$');if n then t[n]=v end end;return pairs(t)end},
  -- Sorted-key single-line serializer standing in for vim.inspect.
  inspect=function(v)
