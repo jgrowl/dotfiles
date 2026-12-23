@@ -50,6 +50,16 @@
             "onFailure": "block"
           }
         ]
+      },
+      {
+        "matcher": "mcp__firefox-devtools__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$HOME/.claude/hooks/firefox-mcp-gate.sh\"",
+            "timeout": 120
+          }
+        ]
       }
     ]
   }

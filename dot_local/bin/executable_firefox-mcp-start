@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Start a Firefox that the firefox-devtools MCP server can attach to
+# (it runs with --connect-existing --marionette-port 2828).
+#
+# Uses a dedicated profile so the agent never drives the everyday,
+# logged-in browser, and so the launch works while that browser is open
+# (without --no-remote and a separate profile, `firefox` just opens a
+# window in the running instance, without Marionette).
+#
+# MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 lets tools such as close_page work.
+#
+# Exits 0 once Marionette is listening (immediately if it already is).
+
+PORT=2828
+PROFILE="${FIREFOX_MCP_PROFILE:-${XDG_DATA_HOME:-$HOME/.local/share}/firefox-mcp/profile}"
+LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/firefox-mcp"
+
+listening() {
+  (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null
+}
+
+if listening; then
+  exit 0
+fi
+
+mkdir -p "$PROFILE" "$LOG_DIR"
+
+MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 setsid -f firefox \
+  --marionette --remote-debugging-port \
+  --profile "$PROFILE" --no-remote \
+  >"$LOG_DIR/firefox.log" 2>&1 </dev/null
+
+for _ in $(seq 1 40); do
+  if listening; then
+    exit 0
+  fi
+  sleep 0.5
+done
+
+echo "firefox-mcp-start: Marionette did not start on port ${PORT} within 20s; see $LOG_DIR/firefox.log" >&2
+exit 1
