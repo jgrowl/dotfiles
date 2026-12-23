@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Measure a small implementation task end to end: edit, test, report.
 #
-#   scripts/glimmer-eval/run-impl-check.sh [-n RUNS] [-t median|fix]
+#   scripts/glimmer-eval/run-impl-check.sh [-n RUNS] [-t median|fix] [-T]
+#
+# -T (fix task only): the project runs its tests with ./run-tests.sh, which
+# is trusted for the run (see :Glimmer trust); the prompt names no command
+# and only that one runs without a prompt. GLIMMER_BENCH_TRUST_BRIEF=0
+# leaves it out of the system prompt, for comparison.
 #
 # Each run creates a throwaway git project in /tmp with a Lua module and an
 # assert-based test file. Task median (default) asks Glimmer to add M.median
@@ -16,12 +21,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 runs=1
 task=median
+trusted=0
 test_cmd='nvim -l test_calc.lua'
 
-while getopts 'n:t:' opt; do
+while getopts 'n:t:T' opt; do
   case $opt in
     n) runs=$OPTARG ;;
     t) task=$OPTARG ;;
+    T) trusted=1 ;;
     *) sed -n '2,13p' "$0"; exit 2 ;;
   esac
 done
@@ -29,6 +36,10 @@ case $task in
   median | fix) ;;
   *) echo "Unknown task: $task (median or fix)" >&2; exit 2 ;;
 esac
+if [ "$trusted" = 1 ] && [ "$task" != fix ]; then
+  echo '-T applies to the fix task only' >&2
+  exit 2
+fi
 
 if ! curl -s -o /dev/null -m 5 http://127.0.0.1:18080/health; then
   echo 'Glimmer server is not reachable at 127.0.0.1:18080.' >&2
@@ -167,11 +178,21 @@ eq(show(M.chunk({}, 3)), '', 'chunk, empty')
 
 print('all tests passed')
 EOF
+  if [ "$trusted" = 1 ]; then
+    sed -i 1d "$proj/test_calc.lua" # no "Run with" hint
+    printf '#!/bin/sh\n# Project test runner.\nexec nvim -l test_calc.lua "$@"\n' >"$proj/run-tests.sh"
+    chmod +x "$proj/run-tests.sh"
+    cat >"$out/prompt.md" <<'EOF'
+The tests fail. Find and fix the bug in calc.lua without changing
+test_calc.lua, run the tests again, and report the cause and the fix.
+EOF
+  else
   cat >"$out/prompt.md" <<EOF
 Running \`$test_cmd\` fails. Find and fix the bug in calc.lua without
 changing test_calc.lua, run the tests again, and report the cause and the
 fix.
 EOF
+  fi
   cat >"$out/verify.lua" <<EOF
 local M = dofile('calc.lua')
 $show_fn
@@ -201,8 +222,13 @@ for n in $(seq 1 "$runs"); do
   echo "== $task run $n -> $out (project $proj)"
 
   rc=0
-  (cd "$proj" && GLIMMER_BENCH_PROMPT=$out/prompt.md GLIMMER_BENCH_OUT=$out GLIMMER_BENCH_LEVEL=default \
-    GLIMMER_BENCH_ALLOW_EDIT=1 GLIMMER_BENCH_ALLOW_CMD=$test_cmd \
+  if [ "$trusted" = 1 ]; then
+    allow=() trust=(GLIMMER_BENCH_TRUST=./run-tests.sh)
+  else
+    allow=(GLIMMER_BENCH_ALLOW_CMD="$test_cmd") trust=()
+  fi
+  (cd "$proj" && env GLIMMER_BENCH_PROMPT="$out/prompt.md" GLIMMER_BENCH_OUT="$out" GLIMMER_BENCH_LEVEL=default \
+    GLIMMER_BENCH_ALLOW_EDIT=1 "${allow[@]}" "${trust[@]}" \
     timeout 900 nvim --headless -n -i NONE -c "luafile $here/bench.lua") >"$out/nvim.log" 2>&1 || rc=$?
   tail -1 "$out/run.log" 2>/dev/null || echo "   no run.log (nvim exit $rc)"
 

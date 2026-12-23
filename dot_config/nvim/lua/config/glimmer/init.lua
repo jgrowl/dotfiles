@@ -224,7 +224,8 @@ end
 -----------------------------------------------------------------------
 
 ---Chat system prompt: the default for other adapters; for Glimmer the
----default plus glimmer.md and the navigation brief.
+---default plus glimmer.md, the navigation brief and the project's trusted
+---commands (config.glimmer.trust).
 function M.system_prompt(ctx)
   local adapter = ctx.adapter
 
@@ -232,8 +233,12 @@ function M.system_prompt(ctx)
     local extra = require('config.glimmer_tools').instructions()
 
     local ok, brief = pcall(navigation.brief)
+    local trusted_ok, trusted = pcall(function()
+      return trust.brief(require('config.glimmer_tools').workspace_root())
+    end)
+    local trusted_note = trusted_ok and trusted ~= '' and '\n\n' .. trusted or ''
 
-    return ctx.default_system_prompt .. '\n\n' .. (extra or '') .. (ok and '\n\n' .. brief or '')
+    return ctx.default_system_prompt .. '\n\n' .. (extra or '') .. (ok and '\n\n' .. brief or '') .. trusted_note
   end
 
   return ctx.default_system_prompt

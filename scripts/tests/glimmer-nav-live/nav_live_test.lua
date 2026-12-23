@@ -460,6 +460,15 @@ local ok_all, err_all = xpcall(function()
   table.insert(rchat.messages, { role = 'tool', content = 'saved page', tools = { call_id = 'old_1' } })
   local _, u8 = call(rchat, 'run_command', { cmd = 'touch trusted-marker' }, 'accept')
   check(u8, 'U8 a chat restored with a saved web result asks even for a trusted command')
+  vim.cmd.cd(PROJ)
+  local sp = glimmer.system_prompt { adapter = { name = 'glimmer' }, default_system_prompt = 'BASE' }
+  check(sp:find('Trusted commands in this project run without an approval prompt: `touch trusted-marker`.', 1, true),
+    'U9 the system prompt lists the project\'s trusted commands', sp:sub(-300))
+  local sp_other = glimmer.system_prompt { adapter = { name = 'openai_responses' }, default_system_prompt = 'BASE' }
+  check(sp_other == 'BASE', 'U9b other adapters get no trusted-command note')
+  trust.remove(uroot, 'touch trusted-marker')
+  local sp_none = glimmer.system_prompt { adapter = { name = 'glimmer' }, default_system_prompt = 'BASE' }
+  check(not sp_none:find('Trusted commands', 1, true), 'U10 no note when the project has no trusted commands')
   local cc_cfg = require 'codecompanion.config'
   check(type(cc_cfg.interactions.chat.tools.fetch_webpage.opts.require_approval_before) == 'function'
     and type(cc_cfg.interactions.chat.tools.web_search.opts.require_approval_before) == 'function'

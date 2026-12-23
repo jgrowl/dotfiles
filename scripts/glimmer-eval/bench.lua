@@ -16,7 +16,10 @@
 -- (existing output directory), GLIMMER_BENCH_LEVEL (reasoning effort or
 -- "default"), GLIMMER_BENCH_TIMEOUT_MS (optional, default 20 minutes),
 -- GLIMMER_BENCH_FETCH_FILE and GLIMMER_BENCH_FETCH_URL (optional: attach the
--- file's text as if /fetch had retrieved it from that URL).
+-- file's text as if /fetch had retrieved it from that URL),
+-- GLIMMER_BENCH_TRUST (optional: trust that exact command in the working
+-- directory, in a store under the output directory) and
+-- GLIMMER_BENCH_TRUST_BRIEF=0 (leave it out of the system prompt).
 -- Writes answer.md (final response), transcript.md (chat buffer),
 -- tools.txt (the first lines of each tool result), stats.txt (:Glimmer
 -- stats report) and run.log.
@@ -63,6 +66,21 @@ local ok, err = xpcall(function()
   -- The run submits at once, so a prompt-cache warm-up would only add a
   -- request; keep runs comparable with earlier ones.
   vim.g.glimmer_warm_cache = false
+
+  -- Before the chat opens: the system prompt lists trusted commands.
+  local trust_cmd = vim.env.GLIMMER_BENCH_TRUST
+  if trust_cmd and trust_cmd ~= '' then
+    local trust = require 'config.glimmer.trust'
+    trust.store_path = function()
+      return OUT .. '/trusted-commands.json'
+    end
+    trust.add(assert(require('config.glimmer_tools').workspace_root(), 'no workspace root'), trust_cmd)
+    if vim.env.GLIMMER_BENCH_TRUST_BRIEF == '0' then
+      trust.brief = function()
+        return ''
+      end
+    end
+  end
 
   require('lazy').load { plugins = { 'codecompanion.nvim' } }
 

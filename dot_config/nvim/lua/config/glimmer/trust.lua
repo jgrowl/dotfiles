@@ -271,4 +271,22 @@ function M.is_trusted_command(root, cmd)
   return vim.tbl_contains(M.trusted_commands(root), canonical(cmd))
 end
 
+---System prompt note listing the project's trusted commands, so Glimmer
+---uses their exact form; empty when there are none (the prompt is then
+---unchanged).
+---@param root string|nil
+---@return string
+function M.brief(root)
+  local list = root and M.trusted_commands(root) or {}
+  if #list == 0 then
+    return ''
+  end
+  local shown = vim.tbl_map(function(c)
+    return '`' .. c .. '`'
+  end, list)
+  return 'Trusted commands in this project run without an approval prompt: '
+    .. table.concat(shown, ', ')
+    .. '. When one fits the task, run it exactly as written (appending 2>&1 is fine); other commands, and all commands once external content is in the chat, need approval.'
+end
+
 return M

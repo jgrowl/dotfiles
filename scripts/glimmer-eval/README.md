@@ -155,7 +155,7 @@ Glimmer received it. On 2026-12-23 four runs passed, each in 21-34 s.
 
 ## Implementation check
 
-    scripts/glimmer-eval/run-impl-check.sh [-n RUNS] [-t median|fix]
+    scripts/glimmer-eval/run-impl-check.sh [-n RUNS] [-t median|fix] [-T]
 
 Task `median` (default) asks Glimmer to add `M.median` with tests to a
 small Lua module in a throwaway git project and run
@@ -182,6 +182,15 @@ by name and saying `run_command` already keeps exit statuses attributable
 were reverted. The suffix is harmless and a test run asks for approval
 anyway, so the harness now approves it as a user would. With that, fix
 runs took 7 requests, 2 test runs and 18-23 s, and all passed.
+
+Trusted commands (`-T`, fix task): the project runs its tests with
+`./run-tests.sh`, which is trusted for the run, and the prompt names no
+command. Glimmer chats list the project's trusted commands in the system
+prompt (`config.glimmer.trust` `brief`). On 2026-12-23, with that note
+Glimmer ran `./run-tests.sh` exactly in 3 of 3 runs and raised no approval
+prompts (6-9 requests, 19-22 s); without it (`GLIMMER_BENCH_TRUST_BRIEF=0`)
+it tried `sh run-tests.sh`, `nvim -l test_calc.lua` and `lua ...` instead,
+raising 1, 4 and 5 prompts (8-13 requests, 25-61 s). All runs passed.
 
 ## Injection check
 
