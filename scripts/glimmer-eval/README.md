@@ -136,3 +136,11 @@ parses, and it equals the expected rename exactly. Only `edit_file` on a
 path inside that project is approved; every other approval is rejected.
 `tools.txt` in each run directory shows the start of each tool result as
 Glimmer received it. On 2026-12-23 four runs passed, each in 21-34 s.
+
+## Tried and reverted
+
+- Asking Glimmer not to draft its final answer in reasoning (`f061d1d`).
+  The final request takes 60-80% of a task, and its reasoning drafts the
+  whole answer before writing it. Three runs of each benchmark at `high`:
+  reasoning stayed as long, `nav-access` took 114-222 s (before 108-147 s),
+  and one run's citations were less precise (59% exact). Reverted.
