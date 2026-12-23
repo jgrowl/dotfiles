@@ -153,6 +153,19 @@ return {
 
     cc.setup(opts)
 
+    -- Markdown prompt compatibility correction: wrap parser.messages
+    -- only when the installed CodeCompanion truncates H1/H2 drafts.
+    -- The wrapper is verified behaviorally before activation and can
+    -- be disabled with vim.g.codecompanion_parser_compat = false.
+    -- `install()` defers itself out of textlock when lazy.nvim invokes
+    -- this config from a key mapping, so the buffer-mutating probes
+    -- cannot raise E565; the installation completes on the main event
+    -- loop before the first submission.
+    local parser_compat = require('config.codecompanion_parser')
+
+    parser_compat.install()
+    parser_compat.define_command()
+
     -- The built-in agent group can suppress the standard chat system
     -- prompt. Preserve its original instructions and append the Glimmer
     -- instructions when that suppression is active.
