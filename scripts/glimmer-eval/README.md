@@ -87,6 +87,15 @@ After `read_file` results were numbered 1-based in Glimmer chats
 down from 8-16 and 15-28, with similar duration (87-94 s) and citations
 (97%, 76%, 98% exact).
 
+A harder benchmark, `nav-access` (the read-access path across navigation,
+the read_file approval policy and buffer handling; two runs per level at
+`80eb40f`), confirmed the default:
+
+| Level | Correct | Exact citations | Duration | Generated tokens |
+|---|---|---|---|---|
+| xhigh | 6/6, 6/6 | 100%, 80% | 253 s, 149 s | 20.4k, 10.9k |
+| high | 6/6, 6/6 | 95%, 87% | 173 s, 158 s | 13.4k, 13.1k |
+
 Citations are checked against the working tree, so re-score a saved
 answer against the revision it ran on (`meta.txt`), for example from a
 `git worktree` of that revision.
