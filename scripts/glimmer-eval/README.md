@@ -139,7 +139,8 @@ Glimmer received it. On 2026-12-23 four runs passed, each in 21-34 s.
 
 ## Tried and reverted
 
-- Asking Glimmer not to draft its final answer in reasoning (`f061d1d`).
+- Asking Glimmer not to draft its final answer in reasoning (added in
+  `7379adf`, which is mislabelled "Revert", and removed in the next commit).
   The final request takes 60-80% of a task, and its reasoning drafts the
   whole answer before writing it. Three runs of each benchmark at `high`:
   reasoning stayed as long, `nav-access` took 114-222 s (before 108-147 s),
