@@ -174,7 +174,10 @@ end
 -- the same check read_numbered applies; matches in other files are
 -- counted, never shown. ripgrep defaults apply: ignored, hidden and
 -- binary files are not searched and links are not followed.
-local function grep_numbered(ctx, args)
+-- Regular-expression syntax in a query searched literally.
+local REGEX_SYNTAX = '[|*+?()%[%]{}^$\\]'
+
+local function grep_numbered(ctx, args, retried)
   local query = args.query
 
   if type(query) ~= 'string' or query == '' or #query > 500 or query:find '[\r\n]' then
@@ -265,10 +268,17 @@ local function grep_numbered(ctx, args)
     if r.code == 1 then
       local text = 'No matches for ' .. vim.inspect(query) .. ' in ' .. rel .. '. ripgrep skips ignored, hidden and binary files; no match does not prove absence.'
 
-      -- A literal search for regex syntax (seen: "a|b" meant as
-      -- alternation) finds nothing; the model then took the tool as
-      -- broken and fell back to location-only grep_search calls.
-      if args.regex ~= true and query:find '[|*+?()%[%]{}^$\\]' then
+      -- A literal search for regex syntax (seen in every benchmark run:
+      -- "a|b" meant as alternation) finds nothing. Told so, the model
+      -- still did not retry, and fell back to location-only grep_search
+      -- or whole-file reads; so retry as a regex once, labelled.
+      if args.regex ~= true and query:find(REGEX_SYNTAX) then
+        local again = grep_numbered(ctx, vim.tbl_extend('force', args, { regex = true }), true)
+
+        if not again:find '^No matches' and not again:find '^Search failed' then
+          return again
+        end
+
         text = text .. ' The query was matched literally; it contains regular-expression syntax, so set regex = true if that was intended.'
       end
 
@@ -281,7 +291,7 @@ local function grep_numbered(ctx, args)
   end
 
   -- Body within budget, complete match lines only, grouped by file.
-  local reserve = 700
+  local reserve = 760
   local body, used, shown, capped = {}, 0, 0, false
 
   for _, abs in ipairs(order) do
@@ -324,7 +334,7 @@ local function grep_numbered(ctx, args)
   end
 
   local out = {
-    'Search: ' .. (args.regex == true and 'regex ' or 'text ') .. vim.inspect(query) .. (args.ignore_case == true and ' (ignore case)' or '') .. ' in ' .. rel,
+    'Search: ' .. (args.regex == true and 'regex ' or 'text ') .. vim.inspect(query) .. (args.ignore_case == true and ' (ignore case)' or '') .. ' in ' .. rel .. (retried and ' (no literal match, so searched as a regex)' or ''),
     'Matches: ' .. shown .. ' shown of ' .. total .. ' (1-based line numbers; disk contents; ignored, hidden and binary files not searched)',
     '',
   }
