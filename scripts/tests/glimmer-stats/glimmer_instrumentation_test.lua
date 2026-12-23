@@ -479,6 +479,9 @@ do
     local rep = inst.format_report(205)
     test(rep:find('prompt_processing=4000.0ms (2000.0 tok/s) generation=2000.0ms (50.0 tok/s)', 1, true) ~= nil, 'report shows phase split')
     test(rep:find('prompt_processing_total_ms=4000 generation_total_ms=2000', 1, true) ~= nil, 'totals include phase split')
+    stats.record(205, { request_id = 'ps-1', cached_prompt_tokens = 9100 })
+    test(inst.format_report(205):find('prompt_processing=4000.0ms (- tok/s) generation=2000.0ms (50.0 tok/s)', 1, true) ~= nil,
+      'prompt-processing rate hidden below 1000 uncached tokens')
     stats.clear(205)
     stats.clear(206)
     now_value = 3000.0
@@ -490,6 +493,8 @@ do
     now_value = 3003.0
     calls[1].opts.on_done(nil, { id = 'ps-2' })
     test(stats.recent(206)[1].prefill_ms == 2000, 'a tool-call delta counts as first output')
+    test(inst.format_report(206):find('prompt_processing=2000.0ms (- tok/s) generation=1000.0ms (- tok/s)', 1, true) ~= nil,
+      'phase rates hidden for small samples (no usage; under 100 generated tokens)')
     stats.clear(206)
   end
   stats.record_tool(204, 'grep_numbered', true, 'x')

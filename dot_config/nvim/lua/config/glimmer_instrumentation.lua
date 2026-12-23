@@ -794,6 +794,13 @@ end
 ---response, credential, header, or tool-argument data.
 ---@param chat string|number
 ---@return string
+-- Phase rates from small samples mostly measure the fixed per-request
+-- overhead (about 300 ms observed) or chunk timing rather than speed,
+-- so the report shows them only above these sizes. Stored values are
+-- unchanged.
+local MIN_PREFILL_TOKENS_FOR_RATE = 1000
+local MIN_GENERATED_TOKENS_FOR_RATE = 100
+
 function M.format_report(chat)
   local ok, stats = pcall(require, 'config.glimmer_stats')
 
@@ -820,9 +827,11 @@ function M.format_report(chat)
 
   for i, record in ipairs(records) do
     local uncached = '-'
+    local uncached_count
 
     if type(record.prompt_tokens) == 'number' and type(record.cached_prompt_tokens) == 'number' then
-      uncached = tostring(record.prompt_tokens - record.cached_prompt_tokens)
+      uncached_count = record.prompt_tokens - record.cached_prompt_tokens
+      uncached = tostring(uncached_count)
     end
 
     lines[#lines + 1] = string.format(
@@ -837,9 +846,9 @@ function M.format_report(chat)
       num(record.generated_tokens, '%d'),
       num(record.duration_ms, '%.1f'),
       num(record.prefill_ms, '%.1f'),
-      num(record.prefill_tokens_per_second, '%.1f'),
+      num(uncached_count and uncached_count >= MIN_PREFILL_TOKENS_FOR_RATE and record.prefill_tokens_per_second or nil, '%.1f'),
       num(record.generation_ms, '%.1f'),
-      num(record.generation_tokens_per_second, '%.1f'),
+      num((record.generated_tokens or 0) >= MIN_GENERATED_TOKENS_FOR_RATE and record.generation_tokens_per_second or nil, '%.1f'),
       num(record.tokens_per_second),
       record.finish_reason or '-',
       num(record.streaming_chunks, '%d'),

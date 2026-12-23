@@ -493,7 +493,22 @@ return {
         return
       end
 
-      print(report)
+      -- Long reports overflow the message area, so open a scratch
+      -- buffer below; q closes it and the buffer is wiped when hidden.
+      local lines = vim.split(report, '\n', { plain = true })
+
+      vim.cmd 'botright new'
+
+      local buf = vim.api.nvim_get_current_buf()
+
+      vim.bo[buf].buftype = 'nofile'
+      vim.bo[buf].bufhidden = 'wipe'
+      vim.bo[buf].swapfile = false
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.bo[buf].modifiable = false
+      pcall(vim.api.nvim_buf_set_name, buf, 'glimmer-stats-' .. chat.bufnr .. '-' .. buf)
+      vim.api.nvim_win_set_height(0, math.min(#lines + 1, math.max(5, math.floor(vim.o.lines / 3))))
+      vim.keymap.set('n', 'q', '<cmd>close<cr>', { buffer = buf, nowait = true, desc = 'Close Glimmer statistics' })
     end, {
       desc = 'Show request statistics for the current Glimmer chat',
       force = true,

@@ -232,23 +232,28 @@ test(r.status == 'success' and r.prompt_tokens == 1204 and r.cached_prompt_token
   'source-factory record has success + tokens')
 test(r.finish_reason == 'stop', 'source-factory record has finish reason')
 
--- :GlimmerStats, executed against the current (glimmer) buffer.
-local printed = {}
-local real_print = print
-print = function(...)
-  printed[#printed + 1] = table.concat({ ... }, ' ')
-end
+-- :GlimmerStats, executed against the current (glimmer) buffer, opens
+-- the report in a scratch buffer below (long reports overflow messages).
 vim.api.nvim_set_current_buf(chat.bufnr)
+local chat_win = vim.api.nvim_get_current_win()
+local wins_before = #vim.api.nvim_list_wins()
 vim.cmd('GlimmerStats')
-print = real_print
-local report_text = table.concat(printed, '\n')
-test(report_text:find('Request statistics', 1, true) ~= nil, ':GlimmerStats prints a report')
+local report_buf = vim.api.nvim_get_current_buf()
+local report_text = table.concat(vim.api.nvim_buf_get_lines(report_buf, 0, -1, false), '\n')
+test(report_buf ~= chat.bufnr and #vim.api.nvim_list_wins() == wins_before + 1, ':GlimmerStats opens a new window')
+test(vim.bo[report_buf].buftype == 'nofile' and vim.bo[report_buf].bufhidden == 'wipe' and not vim.bo[report_buf].modifiable,
+  ':GlimmerStats report is an unmodifiable scratch buffer')
+test(vim.fn.maparg('q', 'n', false, true).buffer == 1, ':GlimmerStats report closes with q')
+test(report_text:find('Request statistics', 1, true) ~= nil, ':GlimmerStats shows a report')
 test(report_text:find('prompt=1204', 1, true) ~= nil and report_text:find('cached=980', 1, true) ~= nil, ':GlimmerStats shows tokens')
 test(report_text:find('generated=312', 1, true) ~= nil and report_text:find('finish=stop', 1, true) ~= nil, ':GlimmerStats shows generated + finish')
 test(report_text:find('SECRET', 1, true) == nil, ':GlimmerStats output contains no sensitive markers')
+vim.cmd('close')
+test(not vim.api.nvim_buf_is_valid(report_buf) and vim.api.nvim_get_current_win() == chat_win, 'closing the report wipes it and returns to the chat')
 
--- :GlimmerStatsClear, executed against the same buffer.
-printed = {}
+-- :GlimmerStatsClear, executed against the chat buffer.
+local printed = {}
+local real_print = print
 print = function(...)
   printed[#printed + 1] = table.concat({ ... }, ' ')
 end
