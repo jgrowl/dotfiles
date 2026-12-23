@@ -209,6 +209,50 @@ local ok_all, err_all = xpcall(function()
   check(out:find('\n' .. last_ret .. ' | ' .. navd[last_ret] .. '\n[truncated', 1, true) ~= nil, '7 last returned line is complete')
   check(chat.submits >= 1, 'auto-submit intercepted (no model request)', chat.submits)
 
+  -- Hidden Lua buffer loading with a swap file present (file open in
+  -- another Neovim): code_nav must load it without E325, and
+  -- read_numbered must then return the full file.
+  local swapdir = vim.fn.tempname()
+  vim.fn.mkdir(swapdir, 'p')
+  vim.o.directory = swapdir .. '//'
+  local lua_rel = 'dot_config/nvim/lua/config/glimmer/nav_structure.lua'
+  local lua_abs = REPO .. '/' .. lua_rel
+  check(vim.fn.bufexists(lua_abs) == 0, 'S0 precondition: no buffer for ' .. lua_rel)
+  local holder = vim.system({ 'nvim', '--headless', '--clean', '--cmd', 'set directory=' .. swapdir .. '//', lua_abs,
+    '-c', 'lua vim.defer_fn(function() vim.cmd("qa!") end, 15000)' })
+  vim.wait(5000, function() return #vim.fn.glob(swapdir .. '/*', false, true) > 0 end, 50)
+  check(#vim.fn.glob(swapdir .. '/*', false, true) > 0, 'S0 another Neovim holds a swap file for the file')
+  local cn = call(chat, 'code_nav', { action = 'document_symbols', path = lua_rel })
+  say('S1 code_nav with swap present: ' .. tostring(cn):sub(1, 120):gsub('\n', ' '))
+  check(cn and not cn:find('Could not load', 1, true) and not cn:find('E325', 1, true), 'S1 code_nav loads the hidden buffer despite the swap file', cn)
+  local sbuf = vim.fn.bufnr(lua_abs)
+  local disk_rows = lines_of(lua_abs)
+  check(sbuf > 0 and vim.api.nvim_buf_is_loaded(sbuf) and vim.api.nvim_buf_line_count(sbuf) == #disk_rows, 'S2 hidden buffer holds the whole file', sbuf > 0 and vim.api.nvim_buf_line_count(sbuf))
+  check(sbuf > 0 and vim.bo[sbuf].swapfile == vim.go.swapfile, 'S3 the buffer keeps the user swapfile setting after loading')
+  local rs = call(chat, 'read_numbered', { path = lua_rel, start_line = 1, end_line = 3 })
+  check(rs and rs:find('Lines 1-3 of ' .. #disk_rows .. ' (1-based)', 1, true) and rs:find('\n1 | ' .. disk_rows[1] .. '\n', 1, true),
+    'S4 read_numbered after code_nav returns the full file', rs)
+  holder:kill(9)
+  pcall(vim.api.nvim_buf_delete, sbuf, { force = true })
+
+  -- An unmodified but empty buffer for a non-empty file is a failed load:
+  -- read the file instead.
+  local e_rel = 'dot_config/nvim/lua/config/glimmer/nav_source.lua'
+  local e_abs = REPO .. '/' .. e_rel
+  local ebuf = vim.fn.bufadd(e_abs)
+  vim.fn.bufload(ebuf)
+  vim.api.nvim_buf_set_lines(ebuf, 0, -1, false, { '' })
+  vim.bo[ebuf].modified = false
+  local er = call(chat, 'read_numbered', { path = e_rel, start_line = 1, end_line = 2 })
+  local e_disk = lines_of(e_abs)
+  check(er and er:find('Origin: disk file', 1, true) and er:find('\n1 | ' .. e_disk[1] .. '\n', 1, true) and er:find(' of ' .. #e_disk .. ' (1-based)', 1, true),
+    'S5 an unmodified empty buffer is ignored in favour of the file', er)
+  vim.bo[ebuf].modified = true
+  local mr = call(chat, 'read_numbered', { path = e_rel, start_line = 1, end_line = 1 })
+  check(mr and mr:find('Origin: modified Neovim buffer', 1, true), 'S6 a modified empty buffer is still preferred (unsaved edits win)', mr)
+  pcall(vim.api.nvim_buf_delete, ebuf, { force = true })
+  vim.fn.delete(swapdir, 'rf')
+
   ---------------------------------------------------------------- temp project
   local pchat = open_chat(PROJ)
   -- 8 oversized-line continuation in the real path.

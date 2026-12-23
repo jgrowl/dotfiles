@@ -551,9 +551,23 @@ local function attach_lua(ctx, args)
   end
 
   if not doc.buf then
+    -- This hidden buffer exists only so lua_ls can attach. With a swap
+    -- file present (the file open in another Neovim, or a stale swap),
+    -- bufload raised E325 ATTENTION and could leave a loaded but empty
+    -- buffer that later reads preferred. Load without the swap check,
+    -- then restore the user's 'swapfile' setting for the buffer.
+    vim.bo[buf].swapfile = false
+
     local ok = pcall(vim.fn.bufload, buf)
 
+    pcall(function()
+      vim.bo[buf].swapfile = vim.go.swapfile
+    end)
+
     if not ok or not vim.api.nvim_buf_is_loaded(buf) then
+      -- Unload rather than delete: the buffer may be one the user had
+      -- listed but not loaded.
+      pcall(vim.api.nvim_buf_delete, buf, { unload = true })
       return 'Could not load Lua buffer.'
     end
   end

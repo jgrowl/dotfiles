@@ -245,8 +245,17 @@ local function source(ctx, rel)
         return nil, 'Could not read buffer.'
       end
 
-      buf = b
-      rows = lines
+      -- An unmodified buffer should match the file. An empty one for a
+      -- non-empty file is a failed load (for example an interrupted
+      -- swap-file prompt), so read the file instead.
+      local stat = vim.uv.fs_stat(path)
+      local empty = #lines == 0 or (#lines == 1 and lines[1] == '')
+
+      if not (empty and not vim.bo[b].modified and stat and stat.size > 0) then
+        buf = b
+        rows = lines
+      end
+
       break
     end
   end
