@@ -82,6 +82,16 @@ local function check_reasoning_effort(glimmer, adapter)
   else
     vim.health.ok 'Prompt-cache warm-up: <leader>mg sends the chat prefix ahead of the first message.'
   end
+
+  local root = require('config.glimmer_tools').workspace_root()
+  local trusted = root and require('config.glimmer.trust').trusted_commands(root) or {}
+
+  if #trusted > 0 then
+    vim.health.info(('Trusted commands in this project (run without a prompt until a chat takes in external content): %s'):format(table.concat(trusted, ', ')))
+  else
+    vim.health.ok 'No trusted commands in this project; every unlisted command asks (:Glimmer trust add COMMAND).'
+  end
+  vim.health.ok 'External content (web, MCP) makes a chat untrusted: its commands and web requests then always ask.'
 end
 
 local function check_integration()

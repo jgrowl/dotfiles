@@ -79,6 +79,16 @@ tripwire "ToolFinished event carries the tool name (Glimmer tool statistics)" \
   interactions/chat/tools/orchestrator.lua 'utils.fire("ToolFinished", {'
 tripwire "tool output is dispatched to on_tool_output callbacks (Glimmer output sizes)" \
   interactions/chat/init.lua 'self:dispatch("on_tool_output", tool_output)'
+tripwire "/fetch stores the URL in the message context (Glimmer untrusted chats)" \
+  interactions/chat/slash_commands/builtin/fetch.lua '{ context = { id = id, url = opts.url }, visible = false }'
+tripwire "message context is kept on the message (Glimmer untrusted chats)" \
+  interactions/chat/init.lua 'message.context = opts.context'
+tripwire "MCP tool options start from the server's tool_defaults (Glimmer untrusted chats)" \
+  mcp/tool_bridge.lua 'client.cfg.tool_defaults or {}'
+tripwire "MCP tool names are server-prefixed (Glimmer treats unknown tools as external)" \
+  mcp/tool_bridge.lua 'fmt("%s_%s", client.name, mcp_tool.name)'
+tripwire "Always-accept grants live in the approvals cache that reset clears (Glimmer untrusted chats)" \
+  interactions/chat/tools/approvals.lua 'approved[bufnr][args.tool_name] = true'
 tripwire "tool errors set tools.status before the tool is finalized (Glimmer tool statistics)" \
   interactions/chat/tools/orchestrator.lua 'self.tools.status = self.tools.constants.STATUS_ERROR'
 tripwire "default MCP servers also start globally (@{mcp:...} opt-in stays available)" \

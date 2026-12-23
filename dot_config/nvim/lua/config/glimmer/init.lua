@@ -25,6 +25,7 @@
 -- config.glimmer_stats and config.glimmer_instrumentation (statistics).
 
 local navigation = require 'config.glimmer_navigation'
+local trust = require 'config.glimmer.trust'
 
 local M = {}
 
@@ -858,7 +859,42 @@ local function reasoning(arg)
   print(string.format('Glimmer reasoning effort: %s%s; applies from the next request.', effort, note))
 end
 
+local function trust_command(arg)
+  local action, cmd = (arg or ''):match '^(%S*)%s*(.-)$'
+  local root = require('config.glimmer_tools').workspace_root()
+
+  if not root then
+    print 'Trusted commands need a project directory as the working directory (not ~ or /).'
+    return
+  end
+
+  if (action == 'add' or action == 'remove') and cmd ~= '' then
+    local changed = trust[action](root, cmd)
+    local verb = action == 'add' and (changed and 'Trusted' or 'Already trusted') or (changed and 'Removed' or 'Not trusted')
+
+    print(string.format('%s in %s: %s', verb, vim.fn.fnamemodify(root, ':~'), cmd))
+    return
+  elseif action ~= '' and action ~= 'list' then
+    print 'Usage: :Glimmer trust [list | add COMMAND | remove COMMAND]'
+    return
+  end
+
+  local list = trust.trusted_commands(root)
+  local lines = { string.format('Trusted commands in %s (run without a prompt in Glimmer chats, except after external content):', vim.fn.fnamemodify(root, ':~')) }
+
+  for _, c in ipairs(list) do
+    lines[#lines + 1] = '  ' .. c
+  end
+
+  if #list == 0 then
+    lines[#lines + 1] = '  none; add one with :Glimmer trust add COMMAND'
+  end
+
+  print(table.concat(lines, '\n'))
+end
+
 local subcommands = {
+  trust = { run = trust_command, desc = 'list, add or remove exact commands trusted in this project' },
   stats = { run = show_stats, desc = 'request and tool statistics for this chat' },
   reasoning = { run = reasoning, desc = 'show or set the reasoning effort (low|medium|high|xhigh|default)' },
   clear = { run = clear_stats, desc = 'clear statistics for this chat' },
@@ -881,7 +917,7 @@ local subcommands = {
   },
 }
 
-local subcommand_order = { 'stats', 'clear', 'reasoning', 'nav', 'prompt', 'output', 'health' }
+local subcommand_order = { 'stats', 'clear', 'reasoning', 'trust', 'nav', 'prompt', 'output', 'health' }
 
 local function usage()
   local lines = { 'Usage: :Glimmer {subcommand}' }
@@ -915,6 +951,11 @@ function M.complete(arglead, cmdline)
     candidates = subcommand_order
   elseif cmdline:match '^%s*Glimmer!?%s+reasoning%s+%S*$' then
     candidates = vim.list_extend(vim.list_slice(M.REASONING_EFFORTS), { 'default' })
+  elseif cmdline:match '^%s*Glimmer!?%s+trust%s+%S*$' then
+    candidates = { 'list', 'add', 'remove' }
+  elseif cmdline:match '^%s*Glimmer!?%s+trust%s+remove%s+' then
+    local root = require('config.glimmer_tools').workspace_root()
+    return root and trust.trusted_commands(root) or {}
   else
     return {}
   end
@@ -928,7 +969,7 @@ local function define_commands()
   vim.api.nvim_create_user_command('Glimmer', function(cmd)
     M.command(cmd.args)
   end, {
-    desc = 'Glimmer: stats, clear, reasoning, nav, prompt, output, health',
+    desc = 'Glimmer: stats, clear, reasoning, trust, nav, prompt, output, health',
     nargs = '*',
     complete = M.complete,
     force = true,
@@ -1014,10 +1055,13 @@ function M.setup()
         if ok and type(stats) == 'table' and type(stats.clear) == 'function' then
           pcall(stats.clear, c.bufnr)
         end
+
+        trust.forget(c.bufnr)
       end)
 
-      -- In Glimmer chats, number and limit read_file results and state
-      -- the exit status of successful run_command results (CodeCompanion
+      -- In Glimmer chats, number and limit read_file results, state the
+      -- exit status of successful run_command results, and wrap external
+      -- content as untrusted (config.glimmer.trust) (CodeCompanion
       -- reads output.content back after this callback, which is its
       -- documented way to adjust tool output), then record each output's
       -- size for :Glimmer stats. Other tools' outputs are never modified.
@@ -1035,6 +1079,11 @@ function M.setup()
             if ok and type(annotated) == 'string' then
               output.content = annotated
             end
+          elseif trust.is_external_tool(output.tool) then
+            -- Web, MCP and unknown tools: mark the chat untrusted before
+            -- the model sees the content, and label it as data.
+            trust.mark_untrusted(c, output.tool)
+            output.content = trust.wrap_external(output.tool, output.content)
           end
 
           pcall(require('config.glimmer_stats').record_tool_output, c.bufnr, output.tool, #output.content)
@@ -1044,6 +1093,10 @@ function M.setup()
 
       -- Continue Glimmer turns that end without a completion marker.
       chat:add_callback('on_before_submit', function(c)
+        if M.is_glimmer(c) then
+          pcall(trust.scan_messages, c) -- content added from a URL
+        end
+
         M.on_before_submit(c)
       end)
 

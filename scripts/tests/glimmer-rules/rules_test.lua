@@ -143,8 +143,9 @@ local ok_all, err_all = xpcall(function()
     'context editing clears the old tool result, keeps the current one, and does not compact')
 
   -- :Glimmer command, aliases and the health check.
-  check(table.concat(vim.fn.getcompletion('Glimmer ', 'cmdline'), ',') == 'stats,clear,reasoning,nav,prompt,output,health'
-    and table.concat(vim.fn.getcompletion('Glimmer st', 'cmdline'), ',') == 'stats', ':Glimmer completes its subcommands')
+  check(table.concat(vim.fn.getcompletion('Glimmer ', 'cmdline'), ',') == 'stats,clear,reasoning,trust,nav,prompt,output,health'
+    and table.concat(vim.fn.getcompletion('Glimmer st', 'cmdline'), ',') == 'stats'
+    and table.concat(vim.fn.getcompletion('Glimmer trust ', 'cmdline'), ',') == 'list,add,remove', ':Glimmer completes its subcommands')
   check(table.concat(vim.fn.getcompletion('Glimmer reasoning ', 'cmdline'), ',') == 'low,medium,high,xhigh,default'
     and table.concat(vim.fn.getcompletion('Glimmer reasoning h', 'cmdline'), ',') == 'high', ':Glimmer reasoning completes the levels')
   do

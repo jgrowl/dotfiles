@@ -8,7 +8,9 @@
 --
 -- Everything not recognised as safe falls back to the normal prompt. File
 -- edits, file creation and deletion keep their own approval paths and are not
--- touched here.
+-- touched here. config.glimmer.trust adds two rules: exact commands the user
+-- trusted for a project run without a prompt, and once a chat has taken in
+-- external content (web, MCP) its commands and network tools always ask.
 
 local M = {}
 
@@ -875,7 +877,9 @@ function M.auto_allow(tool_name, args)
   return false
 end
 
----Build a `require_approval_before` function for `tool_name`.
+---Build a `require_approval_before` function for `tool_name`. For MCP
+---tools, which are named per server, `tool_name` is a placeholder and the
+---decision uses the tool's own name.
 ---@param tool_name string
 ---@param original boolean|nil the tool's previous setting, kept for other adapters
 ---@return fun(tool: table, tools: table): boolean
@@ -886,8 +890,21 @@ function M.approval_hook(tool_name, original)
     if not adapter or adapter.name ~= M.ADAPTER then
       return original == true
     end
+    local trust = require 'config.glimmer.trust'
+    local untrusted = trust.is_untrusted(chat)
+    -- After external content (see config.glimmer.trust), commands and
+    -- network tools always ask, so a hijacked chat cannot act unseen.
+    if untrusted and (tool_name == 'run_command' or trust.is_network_tool(tool)) then
+      return true
+    end
+    if trust.WEB_TOOLS[tool_name] or (tool and trust.is_external_tool(tool.name)) then
+      return original == true -- web and MCP tools keep their own setting until then
+    end
     if M.auto_allow(tool_name, tool and tool.args) then
       return false
+    end
+    if tool_name == 'run_command' and trust.is_trusted_command(M.workspace_root(), tool and tool.args and tool.args.cmd) then
+      return false -- an exact command the user trusted for this project
     end
     -- Outside the safe set: always ask in Glimmer chats, even for tools that
     -- had no approval setting (for example get_diagnostics outside the workspace).

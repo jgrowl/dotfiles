@@ -490,6 +490,12 @@ return {
             '--marionette-port',
             '2828',
           },
+
+          -- Browser tools ask in a Glimmer chat that has taken in
+          -- external content (config.glimmer.trust); otherwise unchanged.
+          tool_defaults = {
+            require_approval_before = glimmer.approval('mcp', nil),
+          },
         },
       },
 
@@ -587,6 +593,20 @@ return {
           ['delete_file'] = {
             opts = {
               protect = true,
+            },
+          },
+
+          -- Network tools: unchanged until a Glimmer chat takes in
+          -- external content, then they ask (config.glimmer.trust).
+          ['fetch_webpage'] = {
+            opts = {
+              require_approval_before = glimmer.approval('fetch_webpage', nil),
+            },
+          },
+
+          ['web_search'] = {
+            opts = {
+              require_approval_before = glimmer.approval('web_search', nil),
             },
           },
         },

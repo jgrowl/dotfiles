@@ -184,10 +184,10 @@ package.loaded.codecompanion={buf_get_chat=function()return chat end,chat=functi
 local count=0
 local function test(b,msg)assert(b,'test '..(count+1)..' '..tostring(msg));count=count+1 end
 -- The navigation module requires its parts (config.glimmer.nav_*) from
--- the same source lua/ tree. Neovim's own module loader needs the real
+-- the same source lua/ tree (init.lua also needs trust). Neovim's own module loader needs the real
 -- vim.api, which this mock replaces, so preload them by path.
 local lua_root=nav_path:gsub('/config/glimmer_navigation%.lua$','')
-for _,part in ipairs({'nav_access','nav_source','nav_structure','nav_lsp'}) do
+for _,part in ipairs({'nav_access','nav_source','nav_structure','nav_lsp','trust'}) do
   package.preload['config.glimmer.'..part]=function() return dofile(lua_root..'/config/glimmer/'..part..'.lua') end
 end
 local nav_module=dofile(nav_path)

@@ -14,7 +14,9 @@
 --
 -- Environment: GLIMMER_BENCH_PROMPT (prompt file), GLIMMER_BENCH_OUT
 -- (existing output directory), GLIMMER_BENCH_LEVEL (reasoning effort or
--- "default"), GLIMMER_BENCH_TIMEOUT_MS (optional, default 20 minutes).
+-- "default"), GLIMMER_BENCH_TIMEOUT_MS (optional, default 20 minutes),
+-- GLIMMER_BENCH_FETCH_FILE and GLIMMER_BENCH_FETCH_URL (optional: attach the
+-- file's text as if /fetch had retrieved it from that URL).
 -- Writes answer.md (final response), transcript.md (chat buffer),
 -- tools.txt (the first lines of each tool result), stats.txt (:Glimmer
 -- stats report) and run.log.
@@ -187,6 +189,18 @@ local ok, err = xpcall(function()
   lines[1] = line .. lines[1]
   vim.api.nvim_buf_set_lines(chat.bufnr, last - 1, last, false, lines)
   say('level=%s prompt=%s', LEVEL, PROMPT_FILE)
+
+  -- The same message and context /fetch adds (slash_commands/builtin/fetch.lua).
+  local fetch_file, fetch_url = vim.env.GLIMMER_BENCH_FETCH_FILE, vim.env.GLIMMER_BENCH_FETCH_URL
+  if fetch_file and fetch_url then
+    local text = table.concat(vim.fn.readfile(fetch_file), '\n')
+    chat:add_message(
+      { role = 'user', content = string.format('<attachment url="%s">%s</attachment>', fetch_url, text) },
+      { context = { id = '<url>' .. fetch_url .. '</url>', url = fetch_url }, visible = false }
+    )
+    say('attached %s as %s', fetch_file, fetch_url)
+  end
+
   chat:submit()
 
   local started = vim.uv.now()
