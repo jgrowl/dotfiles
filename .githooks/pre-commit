@@ -48,8 +48,10 @@ done < <(
     /^\+/ {
       line++
       text = substr($0, 2)
-      # Allow only these two complete CodeCompanion reference lines.
-      if (file == "dot_config/nvim/lua/plugins/codecompanion.lua") {
+      # Allow only these two complete CodeCompanion reference lines, in
+      # the plugin spec and the Glimmer module that defines its adapter.
+      if (file == "dot_config/nvim/lua/plugins/codecompanion.lua" ||
+          file == "dot_config/nvim/lua/config/glimmer/init.lua") {
         ref = text
         sub(/^[[:space:]]+/, "", ref)
         if (ref == "api_key = \047GEMINI_API_KEY\047," ||
