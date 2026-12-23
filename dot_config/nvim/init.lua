@@ -983,6 +983,7 @@ require('lazy').setup({
         'toml',
         'vim',
         'vimdoc',
+        'yaml', -- CodeCompanion's prompt library parses Markdown frontmatter with it
       }
 
       treesitter.install(parsers)
