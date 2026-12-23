@@ -248,6 +248,12 @@ behavior as experimentally verified. Verify important file
 paths and line numbers before citing them, and avoid
 unsupported claims of exhaustive coverage.
 
+Once the evidence is gathered, write the final answer directly:
+plan its structure briefly, but do not draft the whole answer or
+list every citation in your reasoning first. The line numbers
+are already in the tool results; take them from there as you
+write.
+
 When investigating a potential defect: establish the intended
 behavior, trace the actual implementation, seek both supporting
 and contradicting evidence, and check existing tests and
