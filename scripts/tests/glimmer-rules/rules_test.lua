@@ -180,6 +180,56 @@ local ok_all, err_all = xpcall(function()
   check(mismatch:find('differs from the tested v0.0.0-not-installed', 1, true) and mismatch:find('glimmer-policy/run.sh', 1, true),
     ':checkhealth warns when CodeCompanion differs from the tested revision and names the suite to run')
 
+  -- Automatic continuation of turns that end without a completion
+  -- marker, replayed through CodeCompanion's real callback dispatch.
+  local glimmer = require 'config.glimmer'
+  local LLM = cfg.constants.LLM_ROLE
+  local cchat = open(REPO, 'glimmer')
+  local submits = 0
+  cchat.submit = function() submits = submits + 1 end
+  local notes = {}
+  local real_notify = vim.notify
+  vim.notify = function(msg, ...) notes[#notes + 1] = tostring(msg) end
+  local function turn(text, status, chat, no_tools)
+    chat = chat or cchat
+    if not no_tools then
+      glimmer.note_tool_use(chat)
+    end
+    table.insert(chat.messages, { role = LLM, content = text, _meta = { cycle = chat.cycle } })
+    chat.cycle = chat.cycle + 1
+    local before = submits
+    chat:dispatch('on_completed', { status = status or 'success' })
+    vim.wait(400, function() return submits > before end, 20)
+    return submits > before
+  end
+  local function buffer_has_prompt()
+    return table.concat(vim.api.nvim_buf_get_lines(cchat.bufnr, 0, -1, false), '\n'):find('Your last response ended without', 1, true) ~= nil
+  end
+  check(glimmer.needs_continuation('I still need the handler.') and glimmer.needs_continuation('Next. [TASK_CONTINUE]')
+    and not glimmer.needs_continuation('All done.\n\n[TASK_COMPLETE]') and not glimmer.needs_continuation('Need a decision. [TASK_BLOCKED]')
+    and glimmer.needs_continuation(nil), 'needs_continuation reads the completion markers')
+  check(turn('I have the store; still need the request handler.') and buffer_has_prompt(), 'an unmarked final response is continued with a visible follow-up message')
+  cchat:dispatch_cancellable('on_before_submit', {})
+  check(turn('Read more; still tracing cleanup.'), 'a second unmarked response is continued (2 of 2)')
+  cchat:dispatch_cancellable('on_before_submit', {})
+  notes = {}
+  check(not turn('Still going.') and table.concat(notes, ' '):find('not continuing automatically', 1, true), 'continuation stops after two and says so')
+  cchat:dispatch_cancellable('on_before_submit', {})
+  check(turn('Next step pending. [TASK_CONTINUE]'), 'a user message resets the count; [TASK_CONTINUE] is continued')
+  cchat:dispatch_cancellable('on_before_submit', {})
+  check(not turn('Answer with evidence.\n\n[TASK_COMPLETE]'), '[TASK_COMPLETE] ends the turn')
+  check(not turn('I need your decision on X.\n\n[TASK_BLOCKED]'), '[TASK_BLOCKED] ends the turn')
+  check(not turn('Partial output', 'cancelling'), 'a stopped turn is not continued')
+  cchat:dispatch_cancellable('on_before_submit', {})
+  check(not turn('Just a conversational answer.', 'success', cchat, true), 'a turn without tool use (conversation) is not continued')
+  vim.g.glimmer_auto_continue = false
+  check(not turn('Unmarked again'), 'vim.g.glimmer_auto_continue = false disables continuation')
+  vim.g.glimmer_auto_continue = nil
+  local plain = open(REPO, 'openai_responses')
+  plain.submit = function() submits = submits + 1 end
+  check(not turn('No markers here', 'success', plain), 'other adapters are never continued')
+  vim.notify = real_notify
+
   -- Fallback: a broken rules API loads everything for Glimmer.
   local rules = require 'codecompanion.interactions.shared.rules'
   local real = rules.add_to_chat_from_config

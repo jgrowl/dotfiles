@@ -294,4 +294,6 @@ required.
 Do not mark a progress update as TASK_COMPLETE, and do not
 mark ordinary investigation or implementation work as
 TASK_BLOCKED. When additional tools are available and work
-remains, prefer calling the next tool directly.
+remains, prefer calling the next tool directly. A response that
+ends without TASK_COMPLETE or TASK_BLOCKED is treated as
+unfinished, and you will be asked to continue.

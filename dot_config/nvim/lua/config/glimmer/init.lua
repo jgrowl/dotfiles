@@ -45,6 +45,19 @@ M.MAX_PROMPT_TOKENS = 500000
 -- are cut on a line boundary with directions for continuing.
 M.READ_FILE_LIMIT = 16 * 1024
 
+-- Automatic continuation: glimmer.md requires a response that ends
+-- without a tool call to finish with [TASK_COMPLETE], [TASK_BLOCKED] or
+-- [TASK_CONTINUE]. When a successful turn that used tools ends without
+-- COMPLETE or BLOCKED, Glimmer stopped early (observed: announcing the
+-- next step mid-investigation, then handing back), so send this
+-- follow-up, at most AUTO_CONTINUE_MAX times per user message. Turns
+-- without tool use (ordinary conversation) are never continued.
+-- vim.g.glimmer_auto_continue = false turns it off.
+M.AUTO_CONTINUE_MAX = 2
+
+M.CONTINUE_PROMPT =
+  'Continue the task. Your last response ended without [TASK_COMPLETE] or [TASK_BLOCKED], so work remains: carry out the next step now, using tools. When every requested item is done, give the final answer ending with [TASK_COMPLETE]; if you need input from me, explain and end with [TASK_BLOCKED].'
+
 ---True for chats using the Glimmer adapter.
 M.is_glimmer = navigation.allowed_adapter
 
@@ -205,6 +218,115 @@ function M.limit_read_file(content, limit)
   )
 
   return table.concat(out, '\n')
+end
+
+-----------------------------------------------------------------------
+-- Automatic continuation
+-----------------------------------------------------------------------
+
+---True when a final response (one that requested no tool) does not
+---declare the task complete or blocked in its closing text.
+---@param text string|nil
+---@return boolean
+function M.needs_continuation(text)
+  local tail = type(text) == 'string' and text:sub(-400) or ''
+
+  return not (tail:find('[TASK_COMPLETE]', 1, true) or tail:find('[TASK_BLOCKED]', 1, true))
+end
+
+-- The text of the response that ended the turn: the last non-empty LLM
+-- message of the cycle that just finished.
+local function final_response(chat)
+  local llm = require('codecompanion.config').constants.LLM_ROLE
+
+  for i = #(chat.messages or {}), 1, -1 do
+    local m = chat.messages[i]
+
+    if m.role == llm and type(m.content) == 'string' and m.content ~= '' then
+      local cycle = m._meta and m._meta.cycle
+
+      if cycle and chat.cycle and cycle < chat.cycle - 1 then
+        return nil
+      end
+
+      return m.content
+    end
+  end
+end
+
+-- Per-chat continuation state since the user's own last message:
+-- automatic continuations sent, whether any tool ran, and whether a
+-- follow-up of ours is waiting to be submitted.
+local continuation = setmetatable({}, { __mode = 'k' })
+
+local function continuation_state(chat)
+  continuation[chat] = continuation[chat] or { count = 0, ours = false, tools = false }
+
+  return continuation[chat]
+end
+
+---Note that a tool produced output in this chat's current task.
+function M.note_tool_use(chat)
+  continuation_state(chat).tools = true
+end
+
+---on_completed handler: continue a Glimmer turn that ended early.
+function M.on_turn_completed(chat, result)
+  if vim.g.glimmer_auto_continue == false or not M.is_glimmer(chat) then
+    return
+  end
+
+  local state = continuation_state(chat)
+
+  if type(result) ~= 'table' or result.status ~= 'success' or not state.tools then
+    return
+  end
+
+  if not M.needs_continuation(final_response(chat)) then
+    state.count = 0
+    return
+  end
+
+  if state.count >= M.AUTO_CONTINUE_MAX then
+    vim.notify(
+      string.format('Glimmer ended %d times without [TASK_COMPLETE] or [TASK_BLOCKED]; not continuing automatically.', state.count + 1),
+      vim.log.levels.WARN
+    )
+    return
+  end
+
+  state.count = state.count + 1
+  state.ours = true
+
+  vim.notify(string.format('Glimmer stopped before finishing; continuing automatically (%d/%d).', state.count, M.AUTO_CONTINUE_MAX), vim.log.levels.INFO)
+
+  vim.schedule(function()
+    chat:add_buf_message {
+      role = require('codecompanion.config').constants.USER_ROLE,
+      content = M.CONTINUE_PROMPT,
+    }
+
+    -- Submit only if the follow-up is still pending: once any submit
+    -- has taken it (on_before_submit clears `ours`), never send twice.
+    vim.defer_fn(function()
+      if state.ours and chat.current_request == nil then
+        chat:submit()
+      end
+    end, 100)
+  end)
+end
+
+---on_before_submit handler: a submit the user made starts a new task,
+---resetting the count and tool use.
+function M.on_before_submit(chat)
+  local state = continuation_state(chat)
+
+  if state.ours then
+    state.ours = false
+  else
+    state.count = 0
+    state.tools = false
+  end
 end
 
 -----------------------------------------------------------------------
@@ -647,7 +769,17 @@ function M.setup()
           end
 
           pcall(require('config.glimmer_stats').record_tool_output, c.bufnr, output.tool, #output.content)
+          M.note_tool_use(c)
         end
+      end)
+
+      -- Continue Glimmer turns that end without a completion marker.
+      chat:add_callback('on_before_submit', function(c)
+        M.on_before_submit(c)
+      end)
+
+      chat:add_callback('on_completed', function(c, result)
+        M.on_turn_completed(c, result)
       end)
     end,
   })

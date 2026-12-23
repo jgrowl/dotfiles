@@ -262,6 +262,48 @@ print = real_print
 test(table.concat(printed, '\n'):find('Cleared 1', 1, true) ~= nil, ':GlimmerStatsClear reports one removal')
 test(#stats.recent(chat.bufnr) == 0, ':GlimmerStatsClear removed the statistics')
 
+-- Automatic continuation end to end: the first reply has no completion
+-- marker, so the Glimmer setup adds its follow-up message and submits it
+-- through the real Chat path (parser included); the reply to exactly that
+-- message ends with [TASK_COMPLETE], after which nothing more is sent.
+local glimmer = require('config.glimmer')
+transport.scripts['SOURCE-CONTINUE-1'] = {
+  { line = content_chunk('I have the store; still need the request handler.') },
+  { line = finish_chunk('stop') },
+  { finish = true },
+}
+transport.scripts[glimmer.CONTINUE_PROMPT] = {
+  { line = content_chunk('Traced everything.\n\n[TASK_COMPLETE]') },
+  { line = finish_chunk('stop') },
+  { finish = true },
+}
+local before_calls = #transport.calls
+local cont = cc.chat({ params = { adapter = 'glimmer' }, user_prompt = 'SOURCE-CONTINUE-1', auto_submit = true })
+assert(type(cont) == 'table', 'continuation chat created')
+-- Continuation applies to tool-using tasks; mark this turn as one (the
+-- mocked transport returns text only). Tool use itself is covered by the
+-- rules and live navigation suites.
+glimmer.note_tool_use(cont)
+local function cont_calls()
+  local prompts = {}
+  for i = before_calls + 1, #transport.calls do
+    prompts[#prompts + 1] = transport.calls[i].prompt
+  end
+  return prompts
+end
+vim.wait(8000, function()
+  local p = cont_calls()
+  return #p >= 2 and cont.current_request == nil
+end, 20)
+vim.wait(600)
+local prompts = cont_calls()
+test(#prompts == 2 and prompts[1] == 'SOURCE-CONTINUE-1' and prompts[2] == glimmer.CONTINUE_PROMPT,
+  'unmarked reply triggers one follow-up whose text reaches the model intact; [TASK_COMPLETE] stops it (requests: ' .. #prompts .. ')')
+local cont_text = table.concat(vim.api.nvim_buf_get_lines(cont.bufnr, 0, -1, false), '\n')
+test(cont_text:find('Your last response ended without', 1, true) ~= nil and cont_text:find('[TASK_COMPLETE]', 1, true) ~= nil,
+  'the follow-up and the final reply are visible in the chat buffer')
+test(#transport.calls == before_calls + 2, 'earlier tool-free chats in this file were not continued')
+
 -- Non-Glimmer adapter (ollama from the source spec): no handler, no records.
 local plain = cc.chat({ params = { adapter = 'ollama' }, user_prompt = 'SOURCE-PLAIN-1', auto_submit = true })
 assert(type(plain) == 'table', 'ollama chat created from source spec')
