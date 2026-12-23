@@ -132,6 +132,7 @@ local function derive(record)
   record.prefill_tokens_per_second = nil
   record.generation_ms = nil
   record.generation_tokens_per_second = nil
+  record.reasoning_share = nil
 
   if record.duration_ms_explicit ~= nil then
     record.duration_ms = record.duration_ms_explicit
@@ -151,6 +152,14 @@ local function derive(record)
   -- request into prompt processing (start to first output) and
   -- generation (first output to end). tokens_per_second above spans
   -- both, so it understates generation speed on long prompts.
+  -- Share of generated characters that were reasoning, used to estimate
+  -- how many generated tokens went to reasoning.
+  local chars = (record.content_chars or 0) + (record.reasoning_chars or 0) + (record.tool_call_chars or 0)
+
+  if chars > 0 and record.reasoning_chars then
+    record.reasoning_share = record.reasoning_chars / chars
+  end
+
   local first = record.first_token_at
 
   if first and record.started_at and first >= record.started_at then
@@ -211,6 +220,14 @@ local function apply(entry, record)
   value = nonneg_int(entry.decoded_chunks)
   if value ~= nil then
     record.decoded_chunks = value
+  end
+
+  -- Generated characters by kind (lengths only, never text).
+  for _, key in ipairs { 'content_chars', 'reasoning_chars', 'tool_call_chars' } do
+    value = nonneg_int(entry[key])
+    if value ~= nil then
+      record[key] = value
+    end
   end
 
   if type(entry.tool_call_deltas) == 'boolean' then

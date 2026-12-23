@@ -422,7 +422,7 @@ do
   test(report:find('duration=-', 1, true) ~= nil, 'report shows unavailable duration as -')
   test(inst.format_report(99999):find('No request statistics recorded', 1, true) ~= nil, 'empty report handled')
   -- Totals: sums of measured values only, partial sums marked, growth first->last.
-  test(report:find('Totals: requests=2 tool_call_requests=0 generated_total=42 uncached_total=750 duration_total_ms=1000 (1/2) prompt_processing_total_ms=- generation_total_ms=- prompt_growth=1000->0', 1, true) ~= nil,
+  test(report:find('Totals: requests=2 tool_call_requests=0 generated_total=42 reasoning_tokens_total≈- uncached_total=750 duration_total_ms=1000 (1/2) prompt_processing_total_ms=- generation_total_ms=- prompt_growth=1000->0', 1, true) ~= nil,
     'report totals generated, uncached, partial duration and prompt growth')
   test(not report:find('older dropped', 1, true), 'no eviction note while all records are retained')
   stats.clear(203)
@@ -496,6 +496,32 @@ do
     test(inst.format_report(206):find('prompt_processing=2000.0ms (- tok/s) generation=1000.0ms (- tok/s)', 1, true) ~= nil,
       'phase rates hidden for small samples (no usage; under 100 generated tokens)')
     stats.clear(206)
+  end
+  -- Generated output split: reasoning, answer and tool-call characters
+  -- are counted (lengths only) and reasoning tokens estimated.
+  do
+    stats.clear(207)
+    now_value = 4000.0
+    local calls = {}
+    local wrapped = inst.wrap_send(fake_send(calls), { stats = stats, now = clock, decode = decode })
+    wrapped({}, { bufnr = 207, id = 'rs-1' })
+    local o = calls[1].opts
+    o.on_chunk(chunk({ choices = { { delta = { reasoning_content = string.rep('r', 600) .. 'SECRET THOUGHT' } } } }), { id = 'rs-1' })
+    o.on_chunk(chunk({ choices = { { delta = { reasoning_content = string.rep('r', 186) } } } }), { id = 'rs-1' })
+    o.on_chunk(chunk({ choices = { { delta = { content = string.rep('a', 150) } } } }), { id = 'rs-1' })
+    o.on_chunk(chunk({ choices = { { delta = { tool_calls = { { index = 0, ['function'] = { name = 'grep', arguments = string.rep('x', 46) } } } } } } }), { id = 'rs-1' })
+    o.on_chunk(sse_usage(5000, 4000, 250), { id = 'rs-1' })
+    now_value = 4010.0
+    o.on_done(nil, { id = 'rs-1' })
+    local r = stats.recent(207)[1]
+    test(r.reasoning_chars == 800 and r.content_chars == 150 and r.tool_call_chars == 50, 'output characters counted by kind (got '
+      .. tostring(r.reasoning_chars) .. '/' .. tostring(r.content_chars) .. '/' .. tostring(r.tool_call_chars) .. ')')
+    test(r.reasoning_share == 0.8, 'reasoning share of generated characters')
+    local rep7 = inst.format_report(207)
+    test(rep7:find('output_chars=answer:150/reasoning:800/tool_args:50 reasoning_tokens≈200', 1, true) ~= nil, 'report shows output split and reasoning token estimate')
+    test(rep7:find('reasoning_tokens_total≈200', 1, true) ~= nil, 'totals include the reasoning token estimate')
+    test(not vim.inspect(stats.recent(207)):find('SECRET', 1, true) and not rep7:find('SECRET', 1, true), 'reasoning text is never stored or shown')
+    stats.clear(207)
   end
   stats.record_tool(204, 'grep_numbered', true, 'x')
   test(inst.format_report(204):find('No request statistics recorded for this chat.\nTools: calls=1', 1, true) ~= nil, 'tool tallies shown without request records')

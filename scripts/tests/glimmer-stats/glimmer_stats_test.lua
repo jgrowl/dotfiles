@@ -355,6 +355,21 @@ run('phase-split', function()
   stats.clear('phase')
 end)
 
+-- Generated output split
+run('output-split', function()
+  local r = stats.record('split', { request_id = 'o1', content_chars = 100, reasoning_chars = 300, tool_call_chars = 0, generated_tokens = 120 })
+  eq('content chars', 100, r.content_chars)
+  eq('reasoning chars', 300, r.reasoning_chars)
+  eq('reasoning share', 0.75, r.reasoning_share)
+  local bad = stats.record('split', { request_id = 'o2', content_chars = -5, reasoning_chars = 'lots' })
+  is_nil('negative chars rejected', bad.content_chars)
+  is_nil('non-numeric chars rejected', bad.reasoning_chars)
+  is_nil('no share without counts', bad.reasoning_share)
+  local none = stats.record('split', { request_id = 'o3', content_chars = 0, reasoning_chars = 0, tool_call_chars = 0 })
+  is_nil('no share when nothing was generated', none.reasoning_share)
+  stats.clear('split')
+end)
+
 -- Tool-call tallies
 run('tool-tallies', function()
   local chat = 'tools'

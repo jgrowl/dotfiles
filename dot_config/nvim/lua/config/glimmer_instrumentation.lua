@@ -242,6 +242,46 @@ local function has_output(decoded)
   return false
 end
 
+---Characters of generated output in one streamed payload, by kind:
+---answer content, reasoning content (`reasoning_content` or
+---`reasoning`), and tool-call arguments and names. Only the lengths are
+---returned; the text itself is never kept.
+local function output_chars(decoded)
+  local content, reasoning, tool = 0, 0, 0
+
+  if type(decoded) ~= 'table' or type(decoded.choices) ~= 'table' then
+    return content, reasoning, tool
+  end
+
+  for _, choice in ipairs(decoded.choices) do
+    local delta = type(choice) == 'table' and choice.delta
+
+    if type(delta) == 'table' then
+      if type(delta.content) == 'string' then
+        content = content + #delta.content
+      end
+
+      if type(delta.reasoning_content) == 'string' then
+        reasoning = reasoning + #delta.reasoning_content
+      elseif type(delta.reasoning) == 'string' then
+        reasoning = reasoning + #delta.reasoning
+      end
+
+      if type(delta.tool_calls) == 'table' then
+        for _, call in ipairs(delta.tool_calls) do
+          local fn = type(call) == 'table' and call['function']
+
+          if type(fn) == 'table' then
+            tool = tool + (type(fn.arguments) == 'string' and #fn.arguments or 0) + (type(fn.name) == 'string' and #fn.name or 0)
+          end
+        end
+      end
+    end
+  end
+
+  return content, reasoning, tool
+end
+
 ---Merge the usage fields, finish reason, and tool-call flag from one
 ---decoded payload into `entry`. Metadata only; nothing else survives.
 local function apply_metadata(decoded, entry)
@@ -358,6 +398,9 @@ local function new_state(send_opts, wrap_opts)
     terminal = false,
     streaming_chunks = 0,
     decoded_chunks = 0,
+    content_chars = 0,
+    reasoning_chars = 0,
+    tool_call_chars = 0,
   }
 end
 
@@ -424,6 +467,17 @@ local function observe(state, data, meta)
         if not state.first_token_at and not state.terminal and has_output(decoded) then
           state.first_token_at = safe_now(state)
           entry.first_token_at = state.first_token_at
+        end
+
+        local content, reasoning, tool = output_chars(decoded)
+
+        if content + reasoning + tool > 0 then
+          state.content_chars = state.content_chars + content
+          state.reasoning_chars = state.reasoning_chars + reasoning
+          state.tool_call_chars = state.tool_call_chars + tool
+          entry.content_chars = state.content_chars
+          entry.reasoning_chars = state.reasoning_chars
+          entry.tool_call_chars = state.tool_call_chars
         end
       end
     end
@@ -794,6 +848,15 @@ end
 ---response, credential, header, or tool-argument data.
 ---@param chat string|number
 ---@return string
+---Estimated generated tokens spent on reasoning: generated tokens times
+---the share of generated characters that were reasoning. Nil when
+---either is unknown.
+local function reasoning_tokens(record)
+  if type(record.generated_tokens) == 'number' and type(record.reasoning_share) == 'number' then
+    return math.floor(record.generated_tokens * record.reasoning_share + 0.5)
+  end
+end
+
 -- Phase rates from small samples mostly measure the fixed per-request
 -- overhead (about 300 ms observed) or chunk timing rather than speed,
 -- so the report shows them only above these sizes. Stored values are
@@ -835,7 +898,7 @@ function M.format_report(chat)
     end
 
     lines[#lines + 1] = string.format(
-      '#%d id=%s status=%s prompt=%s cached=%s (%s%%) uncached=%s generated=%s duration=%sms prompt_processing=%sms (%s tok/s) generation=%sms (%s tok/s) end_to_end_tok/s=%s finish=%s chunks=%s/%s tool_call_deltas=%s',
+      '#%d id=%s status=%s prompt=%s cached=%s (%s%%) uncached=%s generated=%s duration=%sms prompt_processing=%sms (%s tok/s) generation=%sms (%s tok/s) end_to_end_tok/s=%s output_chars=answer:%s/reasoning:%s/tool_args:%s reasoning_tokens≈%s finish=%s chunks=%s/%s tool_call_deltas=%s',
       i,
       record.request_id or '-',
       record.status or '-',
@@ -850,6 +913,10 @@ function M.format_report(chat)
       num(record.generation_ms, '%.1f'),
       num((record.generated_tokens or 0) >= MIN_GENERATED_TOKENS_FOR_RATE and record.generation_tokens_per_second or nil, '%.1f'),
       num(record.tokens_per_second),
+      num(record.content_chars, '%d'),
+      num(record.reasoning_chars, '%d'),
+      num(record.tool_call_chars, '%d'),
+      num(reasoning_tokens(record), '%d'),
       record.finish_reason or '-',
       num(record.streaming_chunks, '%d'),
       num(record.decoded_chunks, '%d'),
@@ -970,11 +1037,12 @@ function M.format_totals(records, dropped)
   end
 
   return string.format(
-    'Totals: requests=%d%s tool_call_requests=%d generated_total=%s uncached_total=%s duration_total_ms=%s prompt_processing_total_ms=%s generation_total_ms=%s prompt_growth=%s',
+    'Totals: requests=%d%s tool_call_requests=%d generated_total=%s reasoning_tokens_total≈%s uncached_total=%s duration_total_ms=%s prompt_processing_total_ms=%s generation_total_ms=%s prompt_growth=%s',
     #records,
     dropped > 0 and string.format(' (plus %d older dropped; totals cover retained only)', dropped) or '',
     tool_requests,
     total 'generated_tokens',
+    total(reasoning_tokens),
     total(function(record)
       if type(record.prompt_tokens) == 'number' and type(record.cached_prompt_tokens) == 'number' then
         return record.prompt_tokens - record.cached_prompt_tokens
