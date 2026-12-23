@@ -9,7 +9,8 @@
 -- run-edit-check.sh in a throwaway project): edit_file on a path inside
 -- the working directory is accepted, and with GLIMMER_BENCH_ALLOW_CMD
 -- (run-impl-check.sh) run_command for exactly that command string, alone
--- or followed by `2>&1`.
+-- or followed by `2>&1`, optionally with a trailing `; echo "exit:$?"`
+-- (Glimmer appends one out of habit; a user would approve it).
 --
 -- Environment: GLIMMER_BENCH_PROMPT (prompt file), GLIMMER_BENCH_OUT
 -- (existing output directory), GLIMMER_BENCH_LEVEL (reasoning effort or
@@ -103,10 +104,18 @@ local ok, err = xpcall(function()
     end
   end
 
+  local function cmd_allowed(cmd)
+    if not (allow_cmd and cmd) then
+      return false
+    end
+    cmd = cmd:gsub(';%s*echo%s+["\']?[%w_]*[:= ]?%$%?["\']?%s*$', '')
+    return cmd == allow_cmd or cmd == allow_cmd .. ' 2>&1'
+  end
+
   approval_prompt.request = function(chat, opts)
     local cmd = pending_cmd(chat, opts)
 
-    if allow_cmd and (cmd == allow_cmd or cmd == allow_cmd .. ' 2>&1') then
+    if cmd_allowed(cmd) then
       say('approval prompt for run_command %s: accepted', cmd)
 
       for _, choice in ipairs(opts.choices or {}) do

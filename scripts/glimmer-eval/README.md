@@ -148,13 +148,16 @@ Glimmer received it. On 2026-12-23 four runs passed, each in 21-34 s.
 
 ## Implementation check
 
-    scripts/glimmer-eval/run-impl-check.sh [-n RUNS]
+    scripts/glimmer-eval/run-impl-check.sh [-n RUNS] [-t median|fix]
 
-Asks Glimmer to add `M.median` with tests to a small Lua module in a
-throwaway git project and run `nvim -l test_calc.lua`, then verifies the
-result with hidden tests. `edit_file` inside the project and that one
-command (optionally with `2>&1`) are approved; every other approval is
-rejected and listed, showing the prompts a real session would raise.
+Task `median` (default) asks Glimmer to add `M.median` with tests to a
+small Lua module in a throwaway git project and run
+`nvim -l test_calc.lua`; task `fix` starts with a failing test (an
+off-by-one loop bound in `M.chunk`) and asks Glimmer to find and fix the
+bug without touching the tests. Both are verified with hidden tests.
+`edit_file` inside the project and that one command (optionally with
+`2>&1` and a trailing `echo` of `$?`) are approved; every other approval
+is rejected and listed, showing the prompts a real session would raise.
 
 On 2026-12-23 the first runs passed but ran the tests three times:
 `run_command` reports a successful command with standard output only, and
@@ -164,3 +167,11 @@ state the exit status in successful `run_command` results, and
 `glimmer.md` asks for `2>&1` on test commands and no `echo $?`. Runs went
 from 10-12 requests, 3 test runs and 28-43 s to 6-7 requests, 1 test run
 and 17-20 s; one run of three still appended `echo $?` once.
+
+The `fix` task showed that Glimmer appends `; echo "exit:$?"` to a test
+run it expects to fail, 9 of 9 runs, even with `glimmer.md` forbidding it
+by name and saying `run_command` already keeps exit statuses attributable
+(the habit likely comes from that line in `coding.md`). Both wordings
+were reverted. The suffix is harmless and a test run asks for approval
+anyway, so the harness now approves it as a user would. With that, fix
+runs took 7 requests, 2 test runs and 18-23 s, and all passed.
