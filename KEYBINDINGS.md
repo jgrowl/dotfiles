@@ -103,6 +103,7 @@ These also work while the screen is locked.
 
 | Click | Action |
 | --- | --- |
+| Power icon | Session menu (lock, log out, suspend, reboot, shut down) |
 | Coffee cup | Keep the screen awake (no idle lock) until clicked again |
 | Bell | Toggle do-not-disturb |
 | Sun/moon icon | Toggle the dark/light theme |
@@ -139,12 +140,16 @@ windows and panes are numbered from 1.
 | `C-a C-l` | Clear the screen (plain `Ctrl+l` now moves panes) |
 | `C-a T` | Session picker (sesh + fzf; see below) |
 | `C-a G` | lazygit in a popup |
+| `C-a C-s` / `C-a C-r` | Save / restore all sessions now (tmux-resurrect) |
 | `C-a Escape` | Copy mode (vi keys) |
 | `C-a g` | Open the pane's directory in gThumb |
 | `C-a f` | Open the pane's directory in Thunar |
 | `Alt+p` | Paste the tmux buffer (no prefix) |
 | Copy mode `v` / `y` | Start selection / copy |
 | Mouse drag in copy mode | Copy to the system clipboard |
+
+Sessions are saved every 15 minutes and restored when the tmux server
+starts, so they survive reboots.
 
 In the `C-a T` picker: `Tab`/`Shift+Tab` move, `Ctrl+a` all, `Ctrl+t` tmux
 sessions, `Ctrl+g` configs, `Ctrl+x` zoxide dirs, `Ctrl+f` find a directory,
@@ -185,6 +190,9 @@ to insert.
 | `k` / `j` | normal | Same, from normal mode |
 | `?` | normal | Incremental history search backwards |
 | `Alt+s` | any | sesh session picker |
+| `Ctrl+r` | insert | Fuzzy-search history (fzf) |
+| `Ctrl+t` | insert | Fuzzy-pick a file and insert its path |
+| `Alt+c` | insert | Fuzzy-pick a directory and cd into it |
 | `→` or `End` | insert | Accept the grey autosuggestion |
 
 `z <dir>` jumps to a frequently used directory (zoxide); `zi` picks one

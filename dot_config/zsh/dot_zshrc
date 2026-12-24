@@ -136,6 +136,27 @@ _bind_history_search_keys() {
   bindkey -M vicmd '?' history-incremental-search-backward
 }
 zvm_after_init_commands+=(_bind_history_search_keys)
+
+#
+# fzf: Ctrl-R searches history, Ctrl-T inserts a path, Alt-C changes directory
+#
+
+if (( $+commands[fzf] )); then
+  # Debian names fd's binary fdfind.
+  _fd=${commands[fd]:-${commands[fdfind]}}
+  if [[ -n $_fd ]]; then
+    export FZF_DEFAULT_COMMAND="$_fd --type f --hidden --exclude .git"
+    export FZF_CTRL_T_COMMAND=$FZF_DEFAULT_COMMAND
+    export FZF_ALT_C_COMMAND="$_fd --type d --hidden --exclude .git"
+  fi
+  unset _fd
+  export FZF_DEFAULT_OPTS='--height 40% --reverse --border'
+  export FZF_CTRL_T_OPTS="--preview '[[ -d {} ]] && tree -C -L 2 {} || head -200 {}'"
+  export FZF_ALT_C_OPTS="--preview 'tree -C -L 2 {}'"
+  # Like the history keys above, bind after zsh-vi-mode resets its keymaps.
+  _load_fzf_keys() { source <(fzf --zsh) }
+  zvm_after_init_commands+=(_load_fzf_keys)
+fi
 # }}} End configuration added by Zim install
 
 # The cannonical path to the dotfiles directory

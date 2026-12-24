@@ -49,6 +49,7 @@ apt_packages_base:
   - zoxide
   - starship
   - lazygit
+  - git-delta
   - chezmoi
   - fzf
   - fd-find

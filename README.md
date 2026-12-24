@@ -87,6 +87,17 @@ prompts are picked up automatically. Change a feature later by editing
 `~/.config/chezmoi/chezmoi.toml`. Settings in that file survive regeneration
 only if `.chezmoi.toml.tmpl` carries them over, so add new settings there.
 
+### Git identity
+
+Shared git settings live in `~/.config/git/config` (managed). Your name and
+email are deliberately not in this public repository: set them once per
+machine in `~/.gitconfig`, which chezmoi leaves alone and git also reads.
+
+```
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+```
+
 ## System setup (ansible)
 
 `dotfiles-sync` runs this as its last step; it can also be run alone:

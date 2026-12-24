@@ -23,7 +23,8 @@
     "custom/dnd",
     "custom/theme",
     "clock",
-    "tray"
+    "tray",
+    "custom/power"
   ],
 
   "sway/workspaces": {
@@ -57,6 +58,12 @@
     "format-icons": { "activated": "󰅶", "deactivated": "󰛊" },
     "tooltip-format-activated": "Staying awake (click to allow screen lock)",
     "tooltip-format-deactivated": "Screen locks when idle (click to stay awake)"
+  },
+
+  "custom/power": {
+    "format": "󰐥",
+    "tooltip": "Lock, log out, suspend, reboot, shut down",
+    "on-click": "$HOME/.local/bin/power-menu"
   },
 
   "custom/dnd": {

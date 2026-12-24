@@ -1,0 +1,2 @@
+{{- /* Debian installs fd as fdfind; give it its usual name (sesh picker, fzf). */ -}}
+{{ if stat "/usr/bin/fdfind" }}/usr/bin/fdfind{{ end }}

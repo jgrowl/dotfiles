@@ -60,7 +60,7 @@ else skip "systemd units"; fi
 
 # Scripts: syntax-check each by its shebang.
 for f in "$out"/.local/bin/* "$out"/bin/*; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && [ ! -L "$f" ] || continue   # links point at programs
     case "$(head -n1 "$f")" in
         *zsh*) has zsh && check "zsh -n ${f#"$out"/}" zsh -n "$f" ;;
         *bash* | *'/sh'*) check "bash -n ${f#"$out"/}" bash -n "$f" ;;

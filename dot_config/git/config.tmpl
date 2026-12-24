@@ -1,0 +1,43 @@
+# Shared git settings (~/.config/git/config). Your name and email do not
+# belong here, because this repository is public: git also reads
+# ~/.gitconfig, which chezmoi does not manage, so set them there with
+#   git config --global user.name "..."
+#   git config --global user.email "..."
+# Settings in ~/.gitconfig take precedence over this file.
+
+[init]
+	defaultBranch = main
+[pull]
+	rebase = true
+[rebase]
+	autoStash = true
+[fetch]
+	prune = true
+[push]
+	autoSetupRemote = true
+[merge]
+	conflictStyle = zdiff3
+[rerere]
+	enabled = true
+[diff]
+	algorithm = histogram
+	colorMoved = default
+[commit]
+	verbose = true
+[branch]
+	sort = -committerdate
+[tag]
+	sort = version:refname
+[help]
+	autocorrect = prompt
+{{- if lookPath "delta" }}
+
+# delta: syntax-highlighted diffs; n/N jump between files in the pager.
+[core]
+	pager = delta
+[interactive]
+	diffFilter = delta --color-only
+[delta]
+	navigate = true
+	line-numbers = true
+{{- end }}
