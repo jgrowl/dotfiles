@@ -204,7 +204,7 @@ ansible installed system level sway-tty1.service
     -> starts sway-session.target
       -> waybar.service
       -> swayidle.service
-         -> sway-start-swayidle.sh
+         -> ~/.local/bin/sway-start-swayidle.sh
 
 
 # #

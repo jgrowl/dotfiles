@@ -15,7 +15,10 @@
     "network",
     "cpu",
     "memory",
+{{- /* Battery only on machines that have one (checked at apply time). */}}
+{{- if glob "/sys/class/power_supply/BAT*" }}
     "battery",
+{{- end }}
     "clock",
     "tray"
   ],
@@ -46,7 +49,7 @@
   "custom/displays": {
     "format": "",
     "tooltip": "Display settings",
-    "on-click": "$HOME/.local/share/chezmoi/scripts/toggle-wdisplays",
+    "on-click": "$HOME/.local/bin/toggle-wdisplays",
     "interval": 0
   },
 
@@ -57,8 +60,8 @@
       "default": ["", "", ""]
     },
     "scroll-step": 2,
-    "on-click-release": "$HOME/.local/share/chezmoi/scripts/toggle-pwvucontrol",
-    "on-click-right-release": "$HOME/.local/share/chezmoi/scripts/toggle-helvum"
+    "on-click-release": "$HOME/.local/bin/toggle-pwvucontrol",
+    "on-click-right-release": "$HOME/.local/bin/toggle-helvum"
   },
 
   "network": {
@@ -74,7 +77,7 @@
   },
 
   "memory": {
-    "format": "🧠 {used}GiB"
+    "format": "󰍛 {used}GiB"
   },
 {{- /* Usage for every host-driven GPU (AMD via sysfs, NVIDIA via nvidia-smi); boot GPU first.
        NVIDIA counts only with nvidiaCompute, which installs its headless driver. */}}
@@ -86,7 +89,7 @@
 	  "interval": 2,
 	  "return-type": "json",
 	  "tooltip": true,
-	  "format": "{icon} {}",
+	  "format": "{icon} {text}",
 	  "format-icons": ["▁","▂","▃","▄","▅","▆","▇","█"],
 	  "on-click": "$HOME/.local/bin/toggle-nvtop"
 {{- if $nvidia }},

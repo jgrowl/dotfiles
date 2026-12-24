@@ -31,6 +31,7 @@ ansible/**
 .local/bin/grimshot-dated
 .local/bin/start-waybar.sh
 .local/bin/sway-assign.sh
+.local/bin/sway-start-swayidle.sh
 .local/bin/sway-session
 .local/bin/toggle-*
 .local/bin/whisper-mic

@@ -8,7 +8,7 @@ Requires=sway-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/share/chezmoi/scripts/sway-start-swayidle.sh
+ExecStart=%h/.local/bin/sway-start-swayidle.sh
 Restart=on-failure
 StandardOutput=journal
 StandardError=journal

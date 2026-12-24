@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ~/.local/share/chezmoi/scripts/sway-start-swayidle.sh
+# ~/.local/bin/sway-start-swayidle.sh
 set -euo pipefail
 
 # ---- Config ----
@@ -94,7 +94,7 @@ fi
 
 
 # #!/usr/bin/env bash
-# # ~/.local/share/chezmoi/scripts/sway-start-swayidle.sh
+# # ~/.local/bin/sway-start-swayidle.sh
 # set -euo pipefail
 # 
 # # ---- Config ----
