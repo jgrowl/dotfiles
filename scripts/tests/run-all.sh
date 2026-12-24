@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run every Glimmer / CodeCompanion test suite and print one summary.
+# Run every test suite (Glimmer / CodeCompanion, desktop config) and print one
+# summary.
 #
 #   scripts/tests/run-all.sh          run all suites
 #   scripts/tests/run-all.sh --keep   keep each suite's full output
@@ -25,6 +26,7 @@ suites=(
   "glimmer-eval:^(FAIL|RESULT)"
   "glimmer-rules:^(FAIL|RESULT)|passed, "
   "glimmer-nav-live:^(FAIL|RESULT)|passed, "
+  "desktop-config:^(FAIL|RESULT)"
 )
 
 failed=()

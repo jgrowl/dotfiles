@@ -4,7 +4,10 @@ Description=Waybar
 StartLimitIntervalSec=10
 StartLimitBurst=5
 PartOf=sway-session.target
-After=sway-session.target
+# Explicit order against graphical-session.target too: Debian enables waybar
+# under it system-wide, and without this the target is ordered after waybar,
+# which with After=sway-session.target forms an ordering cycle.
+After=graphical-session.target sway-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]

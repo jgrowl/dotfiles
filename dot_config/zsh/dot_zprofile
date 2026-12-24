@@ -1,11 +1,9 @@
 #
-# Executes commands at login pre-zshrc.
+# Executes commands at login, before .zshrc.
 #
-#
-#
-#
-# Platform specific variables
-if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific 
+# Older experiments (sway autostart on tty1, prezto defaults) are in git history.
+
+if [[ "$OSTYPE" == linux-gnu* ]]; then
     # Give login shells, and so sway and the apps it launches, the same
     # environment.d variables that systemd user services get (Qt theme etc.).
     () {
@@ -13,110 +11,6 @@ if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific
         [[ -x $gen ]] || return 0
         while IFS= read -r line; do export "$line"; done < <($gen)
     }
-
-    # if [[ "$(tty)" == "/dev/tty1" && -z "${WAYLAND_DISPLAY:-}" ]]; then
-    #   export WLR_DRM_DEVICES=/dev/dri/by-path/pci-0000:0e:00.0-card
-    #   export WLR_NO_HARDWARE_CURSORS=1
-    #   exec sway -d
-    # fi
-
-    ## I am turning this off temporarily so I can access shell for nvidia drivers.
-    ## This will start sway automatically when I boot up debian for the first time.
-    #if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
-    #  exec sway
-    #fi
-    #
-    #
-#    # Auto-start sway only once per boot on first TTY login
-#    if [[ -z $SSH_CONNECTION && -z $DISPLAY && -z $WAYLAND_DISPLAY && ${XDG_VTNR:-0} -eq 1 ]]; then
-#      marker="${XDG_RUNTIME_DIR:-/run/user/$UID}/sway-autostarted-this-boot"
-#      if [[ ! -e "$marker" ]]; then
-#        mkdir -p "${marker%/*}"
-#        : > "$marker"          # create the stamp file
-#        exec sway              # replace the login shell with sway
-#      fi
-#    fi
-#
-#
-
-
-elif [[ "$OSTYPE" == "darwin"* ]]; then
-  export BROWSER='open'
-elif [[ "$OSTYPE" == "cygwin" ]]; then
-    # POSIX compatibility layer and Linux environment emulation for Windows
-elif [[ "$OSTYPE" == "msys" ]]; then
-    # Lightweight shell and GNU utilities compiled for Windows (part of MinGW)
-elif [[ "$OSTYPE" == "win32" ]]; then
-    # I'm not sure this can happen.
-elif [[ "$OSTYPE" == "freebsd"* ]]; then
-    # ...
-else
-    # Unknown.
+elif [[ "$OSTYPE" == darwin* ]]; then
+    export BROWSER='open'
 fi
-
-#
-# Browser
-#
-
-#
-# Editors
-#
-#
-#export EDITOR='nvim'
-#export VISUAL='nvim'
-#export PAGER='less'
-
-#
-# Language
-#
-
-#if [[ -z "$LANG" ]]; then
-#  export LANG='en_US.UTF-8'
-#fi
-
-#
-# Paths
-#
-
-## Ensure path arrays do not contain duplicates.
-#typeset -gU cdpath fpath mailpath path
-
-## Set the the list of directories that cd searches.
-# cdpath=(
-#   $cdpath
-# )
-
-## Set the list of directories that Zsh searches for programs.
-#path=(
-#  /usr/local/{bin,sbin}
-#  $path
-#)
-
-##
-## Less
-##
-#
-## Set the default Less options.
-## Mouse-wheel scrolling has been disabled by -X (disable screen clearing).
-## Remove -X and -F (exit if the content fits on one screen) to enable it.
-#export LESS='-F -g -i -M -R -S -w -X -z-4'
-
-## Set the Less input preprocessor.
-## Try both `lesspipe` and `lesspipe.sh` as either might exist on a system.
-#if (( $#commands[(i)lesspipe(|.sh)] )); then
-#  export LESSOPEN="| /usr/bin/env $commands[(i)lesspipe(|.sh)] %s 2>&-"
-#fi
-
-##
-## Temporary Files
-##
-##
-#if [[ -z "$TMPDIR" ]]; then
-#  export TMPDIR="/tmp/zsh-$UID"
-#fi
-#
-#if [[ ! -d "$TMPDIR" ]]; then
-#  mkdir "$TMPDIR"
-#  chmod 700 "$TMPDIR"
-#fi
-#
