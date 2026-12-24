@@ -760,11 +760,26 @@ require('lazy').setup({
       -- or 'light' here and sets 'background' in running Neovim instances.
       -- Setting 'background' also stops Neovim guessing it from the terminal.
       local mode_file = (vim.env.XDG_STATE_HOME or (vim.env.HOME .. '/.local/state')) .. '/theme/mode'
-      local ok, lines = pcall(vim.fn.readfile, mode_file, '', 1)
-      vim.o.background = (ok and lines[1] == 'light') and 'light' or 'dark'
+      local function saved_background()
+        local ok, lines = pcall(vim.fn.readfile, mode_file, '', 1)
+        return (ok and lines[1] == 'light') and 'light' or 'dark'
+      end
+      vim.o.background = saved_background()
 
       -- Plain 'tokyonight' picks `style` or `light_style` from 'background'.
       vim.cmd.colorscheme 'tokyonight'
+
+      -- Catch up on focus if a toggle happened while this instance could not be
+      -- reached (busy, or at a prompt).
+      vim.api.nvim_create_autocmd('FocusGained', {
+        group = vim.api.nvim_create_augroup('theme-follow', { clear = true }),
+        callback = function()
+          local want = saved_background()
+          if vim.o.background ~= want then
+            vim.o.background = want
+          end
+        end,
+      })
     end,
   },
 
