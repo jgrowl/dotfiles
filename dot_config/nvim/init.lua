@@ -272,13 +272,12 @@ require('lazy').setup({
 
       -- Document existing key chains
       spec = {
-        { '<leader>c', group = '[C]ode', mode = { 'n', 'x' } },
-        { '<leader>d', group = '[D]ocument' },
-        { '<leader>r', group = '[R]ename' },
         { '<leader>s', group = '[S]earch' },
-        { '<leader>w', group = '[W]orkspace' },
         { '<leader>t', group = '[T]oggle' },
         { '<leader>h', group = 'Git [H]unk', mode = { 'n', 'v' } },
+        { '<leader>m', group = 'AI [M]odels', mode = { 'n', 'v' } },
+        { '<leader>g', group = '[G]PT' },
+        { 'gr', group = 'LSP Actions', mode = { 'n' } },
       },
     },
   },
@@ -446,26 +445,25 @@ require('lazy').setup({
     opts = {
       library = {
         -- Load luvit types when the `vim.uv` word is found
-        { path = 'luvit-meta/library', words = { 'vim%.uv' } },
+        { path = '${3rd}/luv/library', words = { 'vim%.uv' } },
       },
     },
   },
-  { 'Bilal2453/luvit-meta', lazy = true },
   {
     -- Main LSP Configuration
     'neovim/nvim-lspconfig',
     dependencies = {
       -- Automatically install LSPs and related tools to stdpath for Neovim
-      { 'williamboman/mason.nvim', config = true }, -- NOTE: Must be loaded before dependants
-      'williamboman/mason-lspconfig.nvim',
+      'mason-org/mason.nvim', -- NOTE: Must be loaded before dependants; set up in config below
+      'mason-org/mason-lspconfig.nvim',
       'WhoIsSethDaniel/mason-tool-installer.nvim',
 
       -- Useful status updates for LSP.
       -- NOTE: `opts = {}` is the same as calling `require('fidget').setup({})`
       { 'j-hui/fidget.nvim', opts = {} },
 
-      -- Allows extra capabilities provided by nvim-cmp
-      'hrsh7th/cmp-nvim-lsp',
+      -- Allows extra capabilities provided by blink.cmp
+      'saghen/blink.cmp',
     },
     config = function()
       -- Brief aside: **What is LSP?**
@@ -510,42 +508,37 @@ require('lazy').setup({
             vim.keymap.set(mode, keys, func, { buffer = event.buf, desc = 'LSP: ' .. desc })
           end
 
-          -- Jump to the definition of the word under your cursor.
-          --  This is where a variable was first declared, or where a function is defined, etc.
-          --  To jump back, press <C-t>.
-          map('gd', require('telescope.builtin').lsp_definitions, '[G]oto [D]efinition')
-
-          -- Find references for the word under your cursor.
-          map('gr', require('telescope.builtin').lsp_references, '[G]oto [R]eferences')
-
-          -- Jump to the implementation of the word under your cursor.
-          --  Useful when your language has ways of declaring types without an actual implementation.
-          map('gI', require('telescope.builtin').lsp_implementations, '[G]oto [I]mplementation')
-
-          -- Jump to the type of the word under your cursor.
-          --  Useful when you're not sure what type a variable is and you want to see
-          --  the definition of its *type*, not where it was *defined*.
-          map('<leader>D', require('telescope.builtin').lsp_type_definitions, 'Type [D]efinition')
-
-          -- Fuzzy find all the symbols in your current document.
-          --  Symbols are things like variables, functions, types, etc.
-          map('<leader>ds', require('telescope.builtin').lsp_document_symbols, '[D]ocument [S]ymbols')
-
-          -- Fuzzy find all the symbols in your current workspace.
-          --  Similar to document symbols, except searches over your entire project.
-          map('<leader>ws', require('telescope.builtin').lsp_dynamic_workspace_symbols, '[W]orkspace [S]ymbols')
+          -- These follow Neovim 0.11+'s built-in `gr` prefix (`:help lsp-defaults`).
+          -- Mapping a bare `gr` would shadow `grr`/`grn`/`gra`/`gri`/`grt` and make
+          -- every `gr` wait for 'timeoutlen'. Telescope versions replace the
+          -- built-ins where a picker is more useful.
+          local builtin = require 'telescope.builtin'
 
           -- Rename the variable under your cursor.
-          --  Most Language Servers support renaming across files, etc.
-          map('<leader>rn', vim.lsp.buf.rename, '[R]e[n]ame')
+          map('grn', vim.lsp.buf.rename, '[R]e[n]ame')
 
           -- Execute a code action, usually your cursor needs to be on top of an error
           -- or a suggestion from your LSP for this to activate.
-          map('<leader>ca', vim.lsp.buf.code_action, '[C]ode [A]ction', { 'n', 'x' })
+          map('gra', vim.lsp.buf.code_action, '[G]oto Code [A]ction', { 'n', 'x' })
 
-          -- WARN: This is not Goto Definition, this is Goto Declaration.
-          --  For example, in C this would take you to the header.
-          map('gD', vim.lsp.buf.declaration, '[G]oto [D]eclaration')
+          -- Find references for the word under your cursor.
+          map('grr', builtin.lsp_references, '[G]oto [R]eferences')
+
+          -- Jump to the implementation of the word under your cursor.
+          map('gri', builtin.lsp_implementations, '[G]oto [I]mplementation')
+
+          -- Jump to the definition of the word under your cursor. To jump back, press <C-t>.
+          map('grd', builtin.lsp_definitions, '[G]oto [D]efinition')
+
+          -- Goto Declaration (e.g. the header in C), not the definition.
+          map('grD', vim.lsp.buf.declaration, '[G]oto [D]eclaration')
+
+          -- Jump to the type of the word under your cursor.
+          map('grt', builtin.lsp_type_definitions, '[G]oto [T]ype Definition')
+
+          -- Fuzzy find all the symbols in the current document / whole workspace.
+          map('gO', builtin.lsp_document_symbols, 'Open Document Symbols')
+          map('gW', builtin.lsp_dynamic_workspace_symbols, 'Open Workspace Symbols')
 
           -- The following two autocommands are used to highlight references of the
           -- word under your cursor when your cursor rests there for a little while.
@@ -590,10 +583,9 @@ require('lazy').setup({
 
       -- LSP servers and clients are able to communicate to each other what features they support.
       --  By default, Neovim doesn't support everything that is in the LSP specification.
-      --  When you add nvim-cmp, luasnip, etc. Neovim now has *more* capabilities.
-      --  So, we create new capabilities with nvim cmp, and then broadcast that to the servers.
+      --  blink.cmp adds completion capabilities (snippets, resolve, etc.) on top of the defaults.
       --  `vim.lsp.config` merges these with Neovim's defaults and nvim-lspconfig's server configs.
-      vim.lsp.config('*', { capabilities = require('cmp_nvim_lsp').default_capabilities() })
+      vim.lsp.config('*', { capabilities = require('blink.cmp').get_lsp_capabilities() })
 
       -- Enable the following language servers
       --  Feel free to add/remove any LSPs that you want here. They will automatically be installed.
@@ -704,119 +696,50 @@ require('lazy').setup({
   },
 
   { -- Autocompletion
-    'hrsh7th/nvim-cmp',
-    event = 'InsertEnter',
-    dependencies = {
-      -- Snippet Engine & its associated nvim-cmp source
-      {
-        'L3MON4D3/LuaSnip',
-        build = (function()
-          -- Build Step is needed for regex support in snippets.
-          -- This step is not supported in many windows environments.
-          -- Remove the below condition to re-enable on windows.
-          if vim.fn.has 'win32' == 1 or vim.fn.executable 'make' == 0 then
-            return
-          end
-          return 'make install_jsregexp'
-        end)(),
-        dependencies = {
-          -- `friendly-snippets` contains a variety of premade snippets.
-          --    See the README about individual language/framework/plugin snippets:
-          --    https://github.com/rafamadriz/friendly-snippets
-          -- {
-          --   'rafamadriz/friendly-snippets',
-          --   config = function()
-          --     require('luasnip.loaders.from_vscode').lazy_load()
-          --   end,
-          -- },
+    'saghen/blink.cmp',
+    event = 'VimEnter',
+    -- A release tag lets blink download its prebuilt Rust fuzzy matcher.
+    version = '1.*',
+    dependencies = { 'folke/lazydev.nvim' },
+    --- @module 'blink.cmp'
+    --- @type blink.cmp.Config
+    opts = {
+      keymap = {
+        -- 'default' preset:
+        --  <C-n>/<C-p> or <Up>/<Down>: select next/previous item
+        --  <C-y>: accept (auto-imports and expands LSP snippets)
+        --  <C-space>: open menu, or toggle docs when open
+        --  <C-e>: hide menu
+        --  <C-b>/<C-f>: scroll documentation
+        --  <Tab>/<S-Tab>: jump forward/backward in a snippet
+        --  <C-k>: toggle signature help
+        -- See `:help blink-cmp-config-keymap` for other presets.
+        preset = 'default',
+      },
+
+      appearance = {
+        -- 'mono' for a Nerd Font Mono, 'normal' for a regular Nerd Font
+        nerd_font_variant = 'mono',
+      },
+
+      completion = {
+        -- Show documentation for the selected item, as nvim-cmp did.
+        documentation = { auto_show = true, auto_show_delay_ms = 500 },
+      },
+
+      sources = {
+        default = { 'lsp', 'path', 'snippets', 'buffer', 'lazydev' },
+        providers = {
+          lazydev = { name = 'LazyDev', module = 'lazydev.integrations.blink', score_offset = 100 },
         },
       },
-      'saadparwaiz1/cmp_luasnip',
 
-      -- Adds other completion capabilities.
-      --  nvim-cmp does not ship with all sources by default. They are split
-      --  into multiple repos for maintenance purposes.
-      'hrsh7th/cmp-nvim-lsp',
-      'hrsh7th/cmp-path',
+      -- Snippets use Neovim's built-in `vim.snippet` (LSP snippets). To add a
+      -- snippet collection, add 'rafamadriz/friendly-snippets' as a dependency.
+
+      -- Show function signatures while typing arguments.
+      signature = { enabled = true },
     },
-    config = function()
-      -- See `:help cmp`
-      local cmp = require 'cmp'
-      local luasnip = require 'luasnip'
-      luasnip.config.setup {}
-
-      cmp.setup {
-        snippet = {
-          expand = function(args)
-            luasnip.lsp_expand(args.body)
-          end,
-        },
-        completion = { completeopt = 'menu,menuone,noinsert' },
-
-        -- For an understanding of why these mappings were
-        -- chosen, you will need to read `:help ins-completion`
-        --
-        -- No, but seriously. Please read `:help ins-completion`, it is really good!
-        mapping = cmp.mapping.preset.insert {
-          -- Select the [n]ext item
-          ['<C-n>'] = cmp.mapping.select_next_item(),
-          -- Select the [p]revious item
-          ['<C-p>'] = cmp.mapping.select_prev_item(),
-
-          -- Scroll the documentation window [b]ack / [f]orward
-          ['<C-b>'] = cmp.mapping.scroll_docs(-4),
-          ['<C-f>'] = cmp.mapping.scroll_docs(4),
-
-          -- Accept ([y]es) the completion.
-          --  This will auto-import if your LSP supports it.
-          --  This will expand snippets if the LSP sent a snippet.
-          ['<C-y>'] = cmp.mapping.confirm { select = true },
-
-          -- If you prefer more traditional completion keymaps,
-          -- you can uncomment the following lines
-          --['<CR>'] = cmp.mapping.confirm { select = true },
-          --['<Tab>'] = cmp.mapping.select_next_item(),
-          --['<S-Tab>'] = cmp.mapping.select_prev_item(),
-
-          -- Manually trigger a completion from nvim-cmp.
-          --  Generally you don't need this, because nvim-cmp will display
-          --  completions whenever it has completion options available.
-          ['<C-Space>'] = cmp.mapping.complete {},
-
-          -- Think of <c-l> as moving to the right of your snippet expansion.
-          --  So if you have a snippet that's like:
-          --  function $name($args)
-          --    $body
-          --  end
-          --
-          -- <c-l> will move you to the right of each of the expansion locations.
-          -- <c-h> is similar, except moving you backwards.
-          ['<C-l>'] = cmp.mapping(function()
-            if luasnip.expand_or_locally_jumpable() then
-              luasnip.expand_or_jump()
-            end
-          end, { 'i', 's' }),
-          ['<C-h>'] = cmp.mapping(function()
-            if luasnip.locally_jumpable(-1) then
-              luasnip.jump(-1)
-            end
-          end, { 'i', 's' }),
-
-          -- For more advanced Luasnip keymaps (e.g. selecting choice nodes, expansion) see:
-          --    https://github.com/L3MON4D3/LuaSnip?tab=readme-ov-file#keymaps
-        },
-        sources = {
-          {
-            name = 'lazydev',
-            -- set group index to 0 to skip loading LuaLS completions as lazydev recommends it
-            group_index = 0,
-          },
-          { name = 'nvim_lsp' },
-          { name = 'luasnip' },
-          { name = 'path' },
-        },
-      }
-    end,
   },
 
   { -- You can easily change to a different colorscheme.
@@ -839,7 +762,7 @@ require('lazy').setup({
   { 'folke/todo-comments.nvim', event = 'VimEnter', dependencies = { 'nvim-lua/plenary.nvim' }, opts = { signs = false } },
 
   { -- Collection of various small independent plugins/modules
-    'echasnovski/mini.nvim',
+    'nvim-mini/mini.nvim',
     config = function()
       -- Better Around/Inside textobjects
       --
@@ -882,7 +805,7 @@ require('lazy').setup({
       end
 
       -- ... and there is more!
-      --  Check out: https://github.com/echasnovski/mini.nvim
+      --  Check out: https://github.com/nvim-mini/mini.nvim
     end,
   },
   { -- Highlight, edit, and navigate code
@@ -913,6 +836,15 @@ require('lazy').setup({
         'vim',
         'vimdoc',
         'yaml', -- CodeCompanion's prompt library parses Markdown frontmatter with it
+        -- Languages edited in the dotfiles repo
+        'css',
+        'git_config',
+        'git_rebase',
+        'gitcommit',
+        'ini',
+        'json',
+        'python',
+        'regex',
       }
 
       treesitter.install(parsers)
@@ -930,334 +862,6 @@ require('lazy').setup({
       })
     end,
   },
-
-  -- {
-  --   'yetone/avante.nvim',
-  --   -- if you want to build from source then do `make BUILD_FROM_SOURCE=true`
-  --   -- ⚠️ must add this setting! ! !
-  --   build = vim.fn.has 'win32' ~= 0 and 'powershell -ExecutionPolicy Bypass -File Build.ps1 -BuildFromSource false' or 'make',
-  --   event = 'VeryLazy',
-  --   version = false, -- Never set this value to "*"! Never!
-  --   ---@module 'avante'
-  --   ---@type avante.Config
-  --   opts = {
-  --     -- add any opts here
-  --     -- this file can contain specific instructions for your project
-  --     instructions_file = 'avante.md',
-  --     --enable_greeting = false,
-
-  --     -- for example
-  --     -- provider = 'claude',
-  --     provider = 'openai',
-  --     -- mode = 'legacy',
-  --     --provider = 'openai',
-  --     --
-
-  --     repo_map = {
-  --       enabled = true,
-  --       ignore_patterns = {
-  --         '%.git',
-  --         '%.worktree',
-  --         '__pycache__',
-  --         'node_modules',
-  --         'target',
-  --         'dist',
-  --         'build',
-  --         '%.png$',
-  --         '%.jpg$',
-  --         '%.jpeg$',
-  --         '%.gif$',
-  --         '%.webp$',
-  --         '%.ico$',
-  --         '%.pdf$',
-  --         '%.zip$',
-  --         '%.tar$',
-  --         '%.gz$',
-  --         '%.xz$',
-  --         '%.7z$',
-  --         '%.rar$',
-  --         '%.woff2$',
-  --         '%.woff$',
-  --         '%.ttf$',
-  --         '%.otf$',
-  --         '%.mp3$',
-  --         '%.mp4$',
-  --         '%.mov$',
-  --         '%.mkv$',
-  --         '%.bin$',
-  --         '%.exe$',
-  --         '%.dll$',
-  --         '%.so$',
-  --         '%.dylib$',
-  --       },
-  --     },
-
-  --     providers = {
-  --       -- ollama = {
-  --       --   endpoint = 'http://127.0.0.1:11434',
-  --       --   model = 'qwen3-coder:30b',
-  --       --   is_env_set = function()
-  --       --     return true
-  --       --   end,
-  --       -- },
-
-  --       openai = {
-  --         endpoint = 'https://api.openai.com/v1',
-  --         model = 'gpt-5.2',
-  --         timeout = 30000,
-  --         extra_request_body = {
-  --           temperature = 0.5,
-  --         },
-  --       },
-
-  --       qwen3_30b = {
-  --         __inherited_from = 'openai',
-  --         api_key_name = '',
-  --         endpoint = 'http://localhost:11434/v1',
-  --         model = 'qwen3:30b',
-  --         -- extra_request_body = {
-  --         --   temperature = 0.4,
-  --         -- },
-  --         mode = 'legacy',
-  --         -- reasoning = false,
-
-  --         -- disable_tools = true,
-  --         -- use_tools = false,
-  --         -- tool_call = false,
-  --       },
-
-  --       qwen3_coder_30b = {
-  --         __inherited_from = 'openai',
-  --         api_key_name = '',
-  --         endpoint = 'http://localhost:11434/v1',
-  --         model = 'qwen3-coder:30b',
-  --         mode = 'legacy',
-  --         extra_request_body = {
-  --           temperature = 0.2,
-  --         },
-
-  --         -- disable_tools = true,
-  --         -- use_tools = false,
-  --         -- tool_call = false,
-  --       },
-
-  --       -- claude = {
-  --       --   endpoint = 'https://api.anthropic.com',
-  --       --   model = 'claude-sonnet-4-20250514',
-  --       --   timeout = 30000, -- Timeout in milliseconds
-  --       --   extra_request_body = {
-  --       --     temperature = 0.75,
-  --       --     max_tokens = 20480,
-  --       --   },
-  --       -- },
-  --       -- moonshot = {
-  --       --   endpoint = 'https://api.moonshot.ai/v1',
-  --       --   model = 'kimi-k2-0711-preview',
-  --       --   timeout = 30000, -- Timeout in milliseconds
-  --       --   extra_request_body = {
-  --       --     temperature = 0.75,
-  --       --     max_tokens = 32768,
-  --       --   },
-  --       -- },
-  --     },
-
-  --     config = function(_, opts)
-  --       -- Avante is configured exactly once here
-  --       require('avante').setup(opts)
-  --     end,
-  --   },
-  --   dependencies = {
-  --     'nvim-lua/plenary.nvim',
-  --     'MunifTanjim/nui.nvim',
-  --     --- The below dependencies are optional,
-  --     'nvim-mini/mini.pick', -- for file_selector provider mini.pick
-  --     'nvim-telescope/telescope.nvim', -- for file_selector provider telescope
-  --     'hrsh7th/nvim-cmp', -- autocompletion for avante commands and mentions
-  --     'ibhagwan/fzf-lua', -- for file_selector provider fzf
-  --     'stevearc/dressing.nvim', -- for input provider dressing
-  --     'folke/snacks.nvim', -- for input provider snacks
-  --     'nvim-tree/nvim-web-devicons', -- or echasnovski/mini.icons
-  --     'zbirenbaum/copilot.lua', -- for providers='copilot'
-  --     {
-  --       -- support for image pasting
-  --       'HakonHarnes/img-clip.nvim',
-  --       event = 'VeryLazy',
-  --       opts = {
-  --         -- recommended settings
-  --         default = {
-  --           embed_image_as_base64 = false,
-  --           prompt_for_file_name = false,
-  --           drag_and_drop = {
-  --             insert_mode = true,
-  --           },
-  --           -- required for Windows users
-  --           use_absolute_path = true,
-  --         },
-  --       },
-  --     },
-  --     {
-  --       -- Make sure to set this up properly if you have lazy=true
-  --       'MeanderingProgrammer/render-markdown.nvim',
-  --       opts = {
-  --         file_types = { 'markdown', 'Avante' },
-  --       },
-  --       ft = { 'markdown', 'Avante' },
-  --     },
-  --   },
-  -- },
-
-  -- {
-  --   'yetone/avante.nvim',
-  --   build = vim.fn.has 'win32' ~= 0 and 'powershell -ExecutionPolicy Bypass -File Build.ps1 -BuildFromSource false' or 'make',
-  --   event = 'VeryLazy',
-  --   version = false,
-
-  --   opts = {
-  --     -- mode = 'legacy',
-  --     auto_add_current_file = false,
-
-  --     -- enable_greeting = false,
-
-  --     instructions_file = 'avante.md',
-  --     -- instructions_file = 'avante_ollama.md',
-
-  --     -- Default on startup (you will switch from your session module)
-  --     -- provider = 'ollama',
-  --     provider = 'openai',
-
-  --     repo_map = {
-  --       ignore_patterns = {
-  --         '%.git',
-  --         '%.worktree',
-  --         '__pycache__',
-  --         'node_modules',
-  --         'target',
-  --         'dist',
-  --         'build',
-  --         '%.png$',
-  --         '%.jpg$',
-  --         '%.jpeg$',
-  --         '%.gif$',
-  --         '%.webp$',
-  --         '%.ico$',
-  --         '%.pdf$',
-  --         '%.zip$',
-  --         '%.tar$',
-  --         '%.gz$',
-  --         '%.xz$',
-  --         '%.7z$',
-  --         '%.rar$',
-  --         '%.woff2$',
-  --         '%.woff$',
-  --         '%.ttf$',
-  --         '%.otf$',
-  --         '%.mp3$',
-  --         '%.mp4$',
-  --         '%.mov$',
-  --         '%.mkv$',
-  --         '%.bin$',
-  --         '%.exe$',
-  --         '%.dll$',
-  --         '%.so$',
-  --         '%.dylib$',
-  --       },
-  --     },
-
-  --     providers = {
-  --       -- Cloud
-  --       openai = {
-  --         endpoint = 'https://api.openai.com/v1',
-  --         model = 'gpt-5.2',
-  --         timeout = 30000,
-  --         extra_request_body = {
-  --           temperature = 0.5,
-  --         },
-  --       },
-
-  --       -- Codex profile (inherits openai settings)
-  --       openai_codex = {
-  --         __inherited_from = 'openai',
-  --         model = 'gpt-5.3-codex',
-  --         extra_request_body = {
-  --           temperature = 0.2, -- better for deterministic code
-  --         },
-  --       },
-
-  --       -- Local (Ollama) base provider (so __inherited_from='ollama' always has a concrete base)
-  --       -- If Avante already has a built-in 'ollama' provider, this still works as an explicit override.
-  --       ollama = {
-  --         endpoint = 'http://127.0.0.1:11434',
-  --         model = 'qwen3:30b',
-  --         timeout = 90000,
-  --         disable_tools = false,
-  --         extra_request_body = {
-  --           stream = true,
-  --           options = {
-  --             num_ctx = 8096,
-  --             -- num_predict = 512,
-  --             temperature = 0.1,
-  --           },
-  --         },
-  --         is_env_set = function()
-  --           return true
-  --         end,
-  --       },
-
-  --       -- Local profiles (swap model only)
-  --       ollama_qwen3_30 = {
-  --         __inherited_from = 'ollama',
-  --         model = 'qwen3:30b',
-  --         is_env_set = function()
-  --           return true
-  --         end,
-  --       },
-
-  --       ollama_qwen3_coder_30 = {
-  --         __inherited_from = 'ollama',
-  --         model = 'qwen3-coder:30b',
-  --         is_env_set = function()
-  --           return true
-  --         end,
-  --       },
-  --     },
-  --   },
-
-  --   config = function(_, opts)
-  --     -- Avante is configured exactly once here
-  --     require('avante').setup(opts)
-  --   end,
-
-  --   dependencies = {
-  --     'nvim-lua/plenary.nvim',
-  --     'MunifTanjim/nui.nvim',
-  --     'folke/which-key.nvim',
-  --     'nvim-mini/mini.pick',
-  --     'nvim-telescope/telescope.nvim',
-  --     'hrsh7th/nvim-cmp',
-  --     'ibhagwan/fzf-lua',
-  --     'stevearc/dressing.nvim',
-  --     'folke/snacks.nvim',
-  --     'nvim-tree/nvim-web-devicons',
-  --     'zbirenbaum/copilot.lua',
-  --     {
-  --       'HakonHarnes/img-clip.nvim',
-  --       event = 'VeryLazy',
-  --       opts = {
-  --         default = {
-  --           embed_image_as_base64 = false,
-  --           prompt_for_file_name = false,
-  --           drag_and_drop = { insert_mode = true },
-  --           use_absolute_path = true,
-  --         },
-  --       },
-  --     },
-  --     {
-  --       'MeanderingProgrammer/render-markdown.nvim',
-  --       opts = { file_types = { 'markdown', 'Avante' } },
-  --       ft = { 'markdown', 'Avante' },
-  --     },
-  --   },
-  -- },
 
   -- The following two comments only work if you have downloaded the kickstart repo, not just copy pasted the
   -- init.lua. If you want these files, they are in the repository, so you can just download them and
@@ -1282,6 +886,8 @@ require('lazy').setup({
   --    For additional information, see `:help lazy.nvim-lazy.nvim-structuring-your-plugins`
   -- { import = 'custom.plugins' },
 }, {
+  -- No plugin here needs luarocks; this stops lazy's luarocks health errors.
+  rocks = { enabled = false },
   ui = {
     -- If you are using a Nerd Font: set icons to an empty table which will use the
     -- default lazy.nvim defined Nerd Font icons, otherwise define a unicode icons table

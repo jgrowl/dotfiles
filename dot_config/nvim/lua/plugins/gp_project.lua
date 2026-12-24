@@ -1,7 +1,7 @@
-print 'Loaded gp_project.lua!'
-
 return {
   'robitx/gp.nvim',
+  -- Load after startup instead of during it; the Gp* commands appear shortly after.
+  event = 'VeryLazy',
   dependencies = { 'nvim-lua/plenary.nvim' },
   config = function()
     local ok, gp = pcall(require, 'gp')
@@ -11,14 +11,6 @@ return {
     end
 
     local model = 'gpt-4o'
-
-    -- Optional pretty name for display in chat header
-    local model_pretty = ({
-      ['gpt-4o'] = 'ChatGPT-o3',
-      ['gpt-4'] = 'ChatGPT-4',
-      ['gpt-3.5-turbo'] = 'ChatGPT-3.5',
-      ['gpt-4-0613'] = 'ChatGPT-4 (0613)',
-    })[model] or model
 
     gp.setup {
       openai_api_key = os.getenv 'OPENAI_API_KEY',
