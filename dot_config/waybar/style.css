@@ -1,14 +1,30 @@
-* { font-family: "JetBrainsMono Nerd Font", "Font Awesome 6 Free", Inter, Noto Sans, sans-serif; font-size: 20px;}
+/* Palette: Tokyo Night (night), shared with Neovim, tmux and the terminals. */
+@define-color bg #1a1b26;
+@define-color bg_dark #16161e;
+@define-color bg_highlight #292e42;
+@define-color border #3b4261;
+@define-color fg #c0caf5;
+@define-color fg_dark #a9b1d6;
+@define-color comment #565f89;
+@define-color blue #7aa2f7;
+@define-color cyan #7dcfff;
+@define-color magenta #bb9af7;
+@define-color green #9ece6a;
+@define-color yellow #e0af68;
+@define-color orange #ff9e64;
+@define-color red #f7768e;
 
-/* Workspace pill styling */
-#workspaces {
-  padding: 0 6px;
-}
+* { font-family: "JetBrainsMono Nerd Font", "Font Awesome 6 Free", "Noto Sans", sans-serif; font-size: 20px; }
 
 window#waybar {
-  background: #0f1117; /* near-black */
-  color: #e5e7eb;      /* light gray text */
-  border-bottom: 1px solid rgba(59,130,246,0.12); /* subtle blue line */
+  background: @bg_dark;
+  color: @fg;
+  border-bottom: 1px solid alpha(@blue, 0.15);
+}
+
+/* Workspace pills */
+#workspaces {
+  padding: 0 6px;
 }
 
 #workspaces button {
@@ -19,86 +35,62 @@ window#waybar {
   border-radius: 10px;
   border: 1px solid transparent;
   background: transparent;
-  color: #94a3b8;           /* inactive text */
+  color: @comment;          /* inactive text */
 }
+
 /* Focused workspace: bright text + blue outline */
 #workspaces button.focused {
-  color: #ffffff;
-  background: #111827;                 /* dark pill */
-  border-color: #3b82f6;               /* blue border */
-  box-shadow: inset 0 0 0 2px rgba(59,130,246,0.35);
+  color: @fg;
+  background: @bg_highlight;
+  border-color: @blue;
+  box-shadow: inset 0 0 0 2px alpha(@blue, 0.35);
 }
-/* Visible (on another output) */
+
+/* Visible on another output */
 #workspaces button.visible:not(.focused) {
-  color: #e5e7eb;
-  background: #0b1220;
-  border-color: #334155;
+  color: @fg_dark;
+  background: @bg;
+  border-color: @border;
 }
 
-/* Urgent workspace */
 #workspaces button.urgent {
-  color: #ffffff;
-  background: #1f2937;
-  border-color: #ef4444;
+  color: @fg;
+  background: @bg_highlight;
+  border-color: @red;
 }
 
-/* Hover */
 #workspaces button:hover {
-  background: #0b1220;
-  color: #e5e7eb;
+  background: @bg;
+  color: @fg;
 }
 
-#workspaces button.active {
-  color: #ffffff;
-  background: #111827;
-  border-bottom: 2px solid #3b82f6; /* blue accent */
-}
-#workspaces button.urgent { background: #1f2937; color: #ffffff; border-bottom: 2px solid #ef4444; }
-#workspaces button:hover { background: #0b1220; color: #e5e7eb; }
-
-/* Optional: slightly larger icons look nicer at this size */
+/* Slightly larger icons look nicer at this size */
 #tray { -gtk-icon-transform: scale(1.1); }
 
 /* Monitor button spacing & look */
 #custom-displays {
-  padding: 0 10px;      /* space inside the button */
   margin: 0 6px;        /* space around the button */
   min-width: 24px;      /* keeps it from collapsing */
-  font-size: 14px;      /* optional: tweak icon size */
-  /* border-radius: 6px; background: rgba(255,255,255,0.05);  // optional styling */
+  font-size: 14px;
 }
-
 
 #custom-displays, #pulseaudio, #network, #cpu, #memory, #battery, #clock, #tray {
   padding: 0 12px;
 }
 
-#clock { color: #e5e7eb; }
-#pulseaudio { color: #60a5fa; }  /* blue */
-#network { color: #7aa2f7; }
-#cpu { color: #a78bfa; }         /* violet */
-#memory { color: #f59e0b; }      /* amber */
-#battery { color: #22c55e; }     /* green */
-#battery.warning { color: #f59e0b; }
-#battery.critical { color: #ef4444; }
-
-
-#custom-vm_usb_office.active,
-#custom-vm_usb_bedroom.active {
-  color: #8be9fd;
-  text-shadow: 0 0 6px rgba(139,233,253,0.8);
-}
-
-#custom-vm_usb_office.inactive,
-#custom-vm_usb_bedroom.inactive {
-  opacity: 0.5;
-}
+#clock { color: @fg; }
+#pulseaudio { color: @cyan; }
+#network { color: @blue; }
+#cpu { color: @magenta; }
+#memory { color: @yellow; }
+#battery { color: @green; }
+#battery.warning { color: @orange; }
+#battery.critical { color: @red; }
 
 #custom-gpu {
   padding: 0 4px;
 }
 
-#custom-gpu.low { color: #8ec07c; }
-#custom-gpu.medium { color: #fabd2f; }
-#custom-gpu.high { color: #fb4934; }
-
+#custom-gpu.low { color: @green; }
+#custom-gpu.medium { color: @yellow; }
+#custom-gpu.high { color: @red; }

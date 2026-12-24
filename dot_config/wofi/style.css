@@ -1,9 +1,18 @@
+/* Palette: Tokyo Night (night), shared with waybar, tmux and the terminals. */
+@define-color bg #1a1b26;
+@define-color bg_highlight #292e42;
+@define-color border #3b4261;
+@define-color fg #c0caf5;
+@define-color fg_dark #a9b1d6;
+@define-color comment #565f89;
+@define-color blue #7aa2f7;
+
 /* === Base window === */
 window {
   margin: 0;
   border-radius: 16px;
-  border: 1px solid rgba(255,255,255,0.08);
-  background-color: rgba(20, 22, 26, 0.9); /* translucent dark */
+  border: 1px solid @border;
+  background-color: alpha(@bg, 0.92); /* translucent dark */
 }
 
 /* Outer/inner boxes control spacing */
@@ -14,10 +23,10 @@ window {
 #input {
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid rgba(255,255,255,0.10);
-  background-color: rgba(255,255,255,0.06);
-  color: #eaeaea;
-  caret-color: #eaeaea;
+  border: 1px solid @border;
+  background-color: @bg_highlight;
+  color: @fg;
+  caret-color: @fg;
   box-shadow: none;
 }
 
@@ -27,7 +36,7 @@ window {
   border-radius: 10px;
   padding: 8px 10px;
   margin: 2px 0;
-  color: #d6d6d6;
+  color: @fg_dark;
 }
 
 /* Icon + text alignment */
@@ -42,14 +51,14 @@ window {
 
 /* Selected row */
 #entry:selected {
-  background-color: rgba(120, 160, 255, 0.18);
-  outline: 2px solid rgba(120, 160, 255, 0.35);
-  color: #ffffff;
+  background-color: alpha(@blue, 0.18);
+  outline: 2px solid alpha(@blue, 0.35);
+  color: @fg;
 }
 
 /* Optional: hide the “no results” border pop */
 #no-results {
   background: transparent;
-  color: #aaaaaa;
+  color: @comment;
   padding: 10px;
 }
