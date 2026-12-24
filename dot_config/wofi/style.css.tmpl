@@ -1,13 +1,14 @@
 /* Colours: Tokyo Night, dark or light. theme-toggle rewrites colors.css from
-   themes/{dark,light}.css. */
-@import "colors.css";
+   themes/{dark,light}.css. The path must be absolute: wofi hands this file to
+   GTK as data, so a relative import resolves against wofi's working directory. */
+@import "{{ .chezmoi.homeDir }}/.config/wofi/colors.css";
 
 /* === Base window === */
 window {
   margin: 0;
   border-radius: 16px;
   border: 1px solid @border;
-  background-color: alpha(@bg, 0.92); /* translucent dark */
+  background-color: @bg;
 }
 
 /* Outer/inner boxes control spacing */

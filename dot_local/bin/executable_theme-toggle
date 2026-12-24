@@ -63,9 +63,10 @@ apply_nvim() {
 apply_sway() {
     command -v swaymsg >/dev/null 2>&1 || return 0
     [ -f "$cfg/sway/theme.conf" ] || return 0
-    # Run the theme's client.* lines as one command list.
+    # Run the theme's client.* (borders) and output (background) lines as one
+    # command list.
     local cmds
-    cmds="$(grep '^client\.' "$cfg/sway/theme.conf" | paste -sd ';')"
+    cmds="$(grep -E '^(client\.|output )' "$cfg/sway/theme.conf" | paste -sd ';')"
     [ -n "$cmds" ] && swaymsg -q "$cmds" >/dev/null 2>&1
 }
 
