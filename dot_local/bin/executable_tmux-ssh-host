@@ -1,0 +1,23 @@
+#!/bin/sh
+# Print the destination of the ssh client running on a tty, for tmux tab
+# labels: tmux-ssh-host /dev/pts/N  ->  host  (user@ and port are dropped)
+tty=${1#/dev/}
+[ -n "$tty" ] || exit 0
+
+ps -t "$tty" -o args= 2>/dev/null | awk '
+  $1 ~ /(^|\/)ssh$/ {
+    for (i = 2; i <= NF; i++) {
+      arg = $i
+      if (arg == "--") { i++; arg = $i }
+      else if (arg ~ /^-/) {
+        # Options that take a value; skip the value when it is separate.
+        if (arg ~ /^-[BbcDEeFIiJLlmOoPpQRSWw]$/) i++
+        continue
+      }
+      sub(/^ssh:\/\//, "", arg)
+      sub(/^.*@/, "", arg)
+      sub(/:[0-9]+$/, "", arg)
+      print arg
+      exit
+    }
+  }'
