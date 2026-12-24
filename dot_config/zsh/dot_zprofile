@@ -6,6 +6,13 @@
 #
 # Platform specific variables
 if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific 
+    # Give login shells, and so sway and the apps it launches, the same
+    # environment.d variables that systemd user services get (Qt theme etc.).
+    () {
+        local gen=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator line
+        [[ -x $gen ]] || return 0
+        while IFS= read -r line; do export "$line"; done < <($gen)
+    }
 
     # if [[ "$(tty)" == "/dev/tty1" && -z "${WAYLAND_DISPLAY:-}" ]]; then
     #   export WLR_DRM_DEVICES=/dev/dri/by-path/pci-0000:0e:00.0-card

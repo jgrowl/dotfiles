@@ -81,6 +81,18 @@ apply_gtk() {
     fi
 }
 
+# qt5ct and qt6ct both read the palettes in ~/.config/qt6ct/colors. Edit only
+# the palette line so settings changed in the qt*ct tools are kept. Qt apps
+# pick up the change when they next start.
+apply_qt() {
+    local palette="$cfg/qt6ct/colors/tokyonight-$1.conf" conf
+    [ -f "$palette" ] || return 0
+    for conf in "$cfg/qt6ct/qt6ct.conf" "$cfg/qt5ct/qt5ct.conf"; do
+        [ -f "$conf" ] || continue
+        sed -i "s|^color_scheme_path=.*|color_scheme_path=$palette|" "$conf"
+    done
+}
+
 apply() {
     local mode="$1"
     mkdir -p "$state_dir"
@@ -103,6 +115,7 @@ apply() {
     apply_tmux
     apply_nvim "$mode"
     apply_gtk "$mode"
+    apply_qt "$mode"
     return 0
 }
 
