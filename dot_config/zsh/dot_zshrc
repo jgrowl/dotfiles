@@ -19,7 +19,8 @@ setopt HIST_IGNORE_ALL_DUPS
 #
 
 # Set editor default keymap to emacs (`-e`) or vi (`-v`)
-bindkey -e
+# zsh-vi-mode switches to vi on the first prompt regardless, so say so here.
+bindkey -v
 
 # Prompt for spelling correction of commands.
 #setopt CORRECT
@@ -120,17 +121,22 @@ source ${ZIM_HOME}/init.zsh
 #
 
 zmodload -F zsh/terminfo +p:terminfo
-# Bind ^[[A/^[[B manually so up/down works both before and after zle-line-init
-for key ('^[[A' '^P' ${terminfo[kcuu1]}) bindkey ${key} history-substring-search-up
-for key ('^[[B' '^N' ${terminfo[kcud1]}) bindkey ${key} history-substring-search-down
-for key ('k') bindkey -M vicmd ${key} history-substring-search-up
-for key ('j') bindkey -M vicmd ${key} history-substring-search-down
-unset key
+# zsh-vi-mode initialises lazily on the first prompt and resets the vi keymaps,
+# which discards bindings made here. Bind from its after-init hook instead.
+_bind_history_search_keys() {
+  local key
+  for key ('^[[A' '^P' ${terminfo[kcuu1]}) bindkey -M viins ${key} history-substring-search-up
+  for key ('^[[B' '^N' ${terminfo[kcud1]}) bindkey -M viins ${key} history-substring-search-down
+  for key ('k') bindkey -M vicmd ${key} history-substring-search-up
+  for key ('j') bindkey -M vicmd ${key} history-substring-search-down
+  # Incremental search from normal mode
+  bindkey -M vicmd '?' history-incremental-search-backward
+}
+zvm_after_init_commands+=(_bind_history_search_keys)
 # }}} End configuration added by Zim install
 
 # The cannonical path to the dotfiles directory
 export DOTFILESDIR=$HOME/.local/share/chezmoi
-export DOTFILESLIBDIR=$DOTFILESDIR/lib
 export DOTFILESSCRIPTSDIR=$DOTFILESDIR/scripts
 
 HISTSIZE=268435456
@@ -160,7 +166,8 @@ _.s() { _files -W $DOTFILESSCRIPTSDIR/ -/; }
 compdef _.s .s
 
 gp-nvim() {
-  export AVANTE_OPENAI_API_KEY=$(op read "op://Private/ChatGPT/avante")
+  # local -x exports to nvim only; the key does not persist in this shell.
+  local -x AVANTE_OPENAI_API_KEY=$(op read "op://Private/ChatGPT/avante")
 
   nvim "$@"
 }
@@ -211,8 +218,8 @@ ollama-run-gpu() {
 # autocorrect is more annoying than helpful
 #unsetopt correct_all
 
-# Rebind incremental search because of vi mode
-bindkey -M vicmd '?' history-incremental-search-backward
+# Keep PATH entries unique so nested shells don't accumulate duplicates.
+typeset -U path PATH
 
 export PATH="$HOME/bin:$PATH"
 export PATH="$HOME/.local/bin:$PATH"
@@ -223,10 +230,13 @@ export PATH="$HOME/.local/bin:$PATH"
 # Platform specific variables
 if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific 
 
-    # Make virtualbox use wayland 
-    export QT_QPA_PLATFORM="wayland"
-    export GDK_BACKEND="wayland"
-    export XDG_SESSION_TYPE="wayland"
+    # Make virtualbox use wayland. Only inside a Wayland session: forcing these
+    # in SSH or TTY shells breaks GUI apps there. XDG_SESSION_TYPE is set by the
+    # session itself (sway-tty1 unit), not by the shell.
+    if [[ -n "$WAYLAND_DISPLAY" ]]; then
+      export QT_QPA_PLATFORM="wayland"
+      export GDK_BACKEND="wayland"
+    fi
     # You don't want to set this manually or else sway will fail to load from tty
     #export WAYLAND_DISPLAY="wayland-1"
     export OXIDE_PREFER_WAYLAND=1
@@ -264,7 +274,6 @@ if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific
     # Rust
     #export PATH=$HOME/.cargo/bin:$PATH
     export PATH="$HOME/.cargo/bin:$PATH" # RUST
-    . "$HOME/.cargo/env"  # Does this need to be in zshenv?
 
     # OPT NEOVIM
     export PATH="$PATH:/opt/nvim-linux-x86_64/bin" 
@@ -277,10 +286,12 @@ if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific
     # curl https://pyenv.run | bash
     #export PATH="$HOME/.pyenv/bin:$PATH"
     #eval "$(pyenv init --path)"
+    # `pyenv init -` also sets up PATH in pyenv 2.x, so `init --path` is not needed.
     export PATH="$HOME/.pyenv/bin:$PATH"
-    eval "$(pyenv init --path)"
-    eval "$(pyenv init -)"
-    eval "$(pyenv virtualenv-init -)"
+    eval "$(pyenv init - zsh)"
+    # pyenv-virtualenv adds a hook that runs pyenv on every prompt; only load
+    # it once a virtualenv exists.
+    () { (( $# )) && eval "$(pyenv virtualenv-init -)" } $HOME/.pyenv/versions/*/envs/*(N[1])
 
 
 elif [[ "$OSTYPE" == "darwin"* ]]; then

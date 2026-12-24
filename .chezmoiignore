@@ -1,13 +1,9 @@
 README.md
 bootstrap.sh
 CLAUDE.md
-INSTALL.md
-lib
-custom
+PICTURES_STRUCTURE.md
 scripts
 ansible/**
-ignore
-old
 
 {{- /* Machine facts come from .chezmoi.toml.tmpl (detected hw + feature flags). */}}
 
@@ -28,7 +24,6 @@ old
 .config/systemd/user/1password.service
 .config/systemd/user/discord.service
 .config/systemd/user/gammastep.service
-.config/systemd/user/sway.service
 .config/systemd/user/sway-session.target
 .config/systemd/user/swayidle.service
 .config/systemd/user/waybar.service
