@@ -798,9 +798,6 @@ require('lazy').setup({
       -- - sr)'  - [S]urround [R]eplace [)] [']
       require('mini.surround').setup()
 
-      -- Auto-close brackets and quotes
-      require('mini.pairs').setup()
-
       -- File explorer that edits the filesystem like a buffer; `=` applies changes
       require('mini.files').setup()
       vim.keymap.set('n', '<leader>e', function()
