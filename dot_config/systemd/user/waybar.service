@@ -4,7 +4,7 @@ Description=Waybar
 StartLimitIntervalSec=10
 StartLimitBurst=5
 PartOf=sway-session.target
-After=graphical-session.target
+After=sway-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]

@@ -51,7 +51,10 @@ exec_always --no-startup-id ~/.local/bin/sway-assign.sh
 # Steam (and any running game) or the other session services.
 # DISPLAY is imported here because /etc/sway/config.d is included further down,
 # after these commands run, and X11 clients (discord, 1password) need it.
-exec "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && systemctl --user start sway-session.target"
+# The command then waits for sway to shut down and stops the target, so the
+# services stop with the session instead of crash-looping against a dead
+# display and start fresh at the next login.
+exec "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && systemctl --user start sway-session.target && swaymsg -t subscribe '[\"shutdown\"]'; systemctl --user stop sway-session.target; systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK"
 
 # Re-apply the kanshi output profile on reload without restarting the daemon.
 exec_always kanshictl reload
