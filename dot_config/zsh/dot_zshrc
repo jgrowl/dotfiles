@@ -168,13 +168,6 @@ compdef _.d .d
 _.s() { _files -W $DOTFILESSCRIPTSDIR/ -/; }
 compdef _.s .s
 
-gp-nvim() {
-  # local -x exports to nvim only; the key does not persist in this shell.
-  local -x AVANTE_OPENAI_API_KEY=$(op read "op://Private/ChatGPT/avante")
-
-  nvim "$@"
-}
-
 # This command just puts the outputs of the compiled code into a shared folder
 # instead of the path in which the project resides
 # Look in $HOME/.cargo-target

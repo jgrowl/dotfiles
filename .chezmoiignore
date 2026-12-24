@@ -37,6 +37,8 @@ ansible/**
 .config/systemd/user/waybar.service
 .local/bin/clipboard-pick
 .local/bin/notify-dnd
+.local/bin/power-menu
+.local/bin/dropdown-terminal
 .local/bin/digikam-appimage
 .local/bin/grimshot-dated
 .local/bin/start-waybar.sh

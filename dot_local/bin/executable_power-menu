@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Session menu (wofi): lock, log out, suspend, reboot, shut down.
+# Picking an entry is the confirmation; Escape cancels.
+set -u
+
+choice="$(printf '%s\n' \
+    '󰌾  Lock' \
+    '󰍃  Log out' \
+    '󰤄  Suspend' \
+    '󰜉  Reboot' \
+    '󰐥  Shut down' |
+    wofi --dmenu --prompt session --insensitive --lines 6 --width 260 --cache-file /dev/null)" || exit 0
+
+case "$choice" in
+    *Lock) loginctl lock-session ;;          # swayidle runs swaylock
+    *'Log out') swaymsg exit ;;
+    *Suspend) systemctl suspend ;;           # swayidle locks before sleep
+    *Reboot) systemctl reboot ;;
+    *'Shut down') systemctl poweroff ;;
+esac

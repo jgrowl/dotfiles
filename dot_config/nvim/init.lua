@@ -269,6 +269,8 @@ require('lazy').setup({
         { '<leader>h', group = 'Git [H]unk', mode = { 'n', 'v' } },
         { '<leader>m', group = 'AI [M]odels', mode = { 'n', 'v' } },
         { '<leader>g', group = '[G]it' },
+        { '<leader>x', group = 'Trouble lists' },
+        { '<leader>p', group = 'Session' },
         { 'gr', group = 'LSP Actions', mode = { 'n' } },
       },
     },

@@ -26,6 +26,7 @@ In Neovim, `<Space>sk` searches every live keymap, and pausing after
 | Keys | Action |
 | --- | --- |
 | `Super+Enter` | Terminal (foot) |
+| `` Super+` `` | Drop-down terminal (press again to hide) |
 | `Super+Ctrl+Shift+Enter` | Terminal attached to tmux session `main` |
 | `Super+Ctrl+Alt+Shift+Enter` | Terminal with the dotfiles tmux layout |
 | `Super+d` | App launcher (wofi) |
@@ -33,7 +34,7 @@ In Neovim, `<Space>sk` searches every live keymap, and pausing after
 | `Super+Shift+Ctrl+p` | LibreWolf, private window |
 | `Super+Shift+q` | Close the focused window |
 | `Super+Shift+c` | Reload the sway config |
-| `Super+Shift+e` | Exit sway (asks first) |
+| `Super+Shift+e` | Session menu: lock, log out, suspend, reboot, shut down |
 | `Super+Shift+Ctrl+l` | Lock the screen |
 | `Super+Shift+t` | Toggle the dark/light theme |
 | `Super+Pause` | Passthrough mode: sway ignores all keys until `Super+Pause` again |
@@ -204,6 +205,13 @@ The leader is `Space`.
 | `Space e` | File explorer (mini.files) at the current file; `=` applies edits |
 | `Space f` | Format the buffer (normal or visual) |
 | `Space q` | Diagnostics to the location list |
+| `Space xx` / `Space xX` | Diagnostics list: project / this buffer (Trouble) |
+| `Space xs` | Symbols outline (Trouble) |
+| `Space xq` | Quickfix list (Trouble) |
+| `Space pr` | Restore the session saved for this directory |
+| `Space pl` | Restore the last session |
+| `Space ps` | Pick a saved session |
+| `Space pd` | Don't save this session on exit |
 | `[d` / `]d` | Previous / next diagnostic |
 | `Ctrl+w d` | Show diagnostics under the cursor |
 | `gcc` / `gc` | Toggle comment (line / motion or selection) |

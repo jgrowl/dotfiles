@@ -104,6 +104,7 @@ apply() {
     use_variant wofi css colors.css "$mode"
     use_variant alacritty toml colors.toml "$mode"   # alacritty reloads this itself
     use_variant mako conf theme.conf "$mode"
+    use_variant swaylock conf config "$mode"     # used at the next lock
     if [ -d "$cfg/foot" ]; then
         printf '# Current theme; written by theme-toggle.\n[main]\ninitial-color-theme=%s\n' "$mode" \
             > "$cfg/foot/theme.ini"

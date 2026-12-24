@@ -7,7 +7,8 @@
 # runs each program's own validator on the result: sway -C, foot -C, jq for
 # waybar, systemd-analyze for user units, and bash/zsh -n for scripts. Also
 # checks that every themes/dark.* and themes/light.* pair differs only in its
-# colour values. Checks for programs that are not installed are skipped.
+# colour values, and that KEYBINDINGS.md lists every sway binding. Checks for
+# programs that are not installed are skipped.
 # The rendered tree includes local chezmoi data, so it is deleted on exit.
 set -uo pipefail
 
@@ -66,9 +67,9 @@ for f in "$out"/.local/bin/* "$out"/bin/*; do
     esac
 done
 
-# Theme pairs: blank out hex colours, drop comments and blank lines; the dark
+# Theme pairs: blank out hex colours (#rrggbb, or =rrggbb as in swaylock), drop comments and blank lines; the dark
 # and light files must then be identical, so neither gains a key alone.
-norm() { grep -vE '^\s*(#|//|/\*|\*)' "$1" | grep -v '^\s*$' | sed -E 's/#[0-9a-fA-F]{6,8}\b/#X/g'; }
+norm() { grep -vE '^\s*(#|//|/\*|\*)' "$1" | grep -v '^\s*$' | sed -E 's/(#|=)[0-9a-fA-F]{6,8}\b/\1X/g'; }
 for dark in "$src"/dot_config/*/themes/dark.*; do
     light="${dark%/dark.*}/light.${dark##*.}"
     label="theme pair ${dark#"$src"/dot_config/}"
@@ -76,6 +77,12 @@ for dark in "$src"/dot_config/*/themes/dark.*; do
     if [ ! -f "$light" ]; then fail "$label" "missing ${light#"$src"/}"; continue; fi
     d="$(diff <(norm "$dark") <(norm "$light"))" && pass "$label" || fail "$label" "$d"
 done
+
+# Cheat sheet: every sway binding must be listed in KEYBINDINGS.md.
+if has python3 && [ -f "$cfg/sway/config" ]; then
+    check "KEYBINDINGS.md lists sway bindings" \
+        python3 -I "$src/scripts/tests/desktop-config/keybindings.py" "$cfg/sway/config" "$src/KEYBINDINGS.md"
+else skip "KEYBINDINGS.md lists sway bindings"; fi
 
 # Qt palettes: 21 colours (QPalette roles) per colour group.
 for f in "$src"/dot_config/qt6ct/colors/*.conf; do

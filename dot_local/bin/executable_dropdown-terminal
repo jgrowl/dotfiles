@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Show or hide a drop-down terminal (foot, app_id "dropdown"). It lives on the
+# sway scratchpad; the window rule in the sway config sizes and places it.
+set -u
+
+if swaymsg -t get_tree | jq -e '[.. | objects | select(.app_id? == "dropdown")] | length > 0' >/dev/null; then
+    swaymsg -q '[app_id="^dropdown$"] scratchpad show'
+else
+    foot --app-id dropdown >/dev/null 2>&1 &
+    disown
+fi
