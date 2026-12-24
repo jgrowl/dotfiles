@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Clipboard history picker: cliphist entries in wofi, with copied images shown
+# as thumbnails. The chosen entry is copied back to the clipboard.
+#
+# wofi only draws images from files, so each image entry is decoded once to
+# ~/.cache/cliphist/thumbs/<id>.<ext>; thumbnails of entries that have left
+# the history are deleted. The cliphist database already holds the same data.
+set -uo pipefail
+umask 077
+
+thumbs="${XDG_CACHE_HOME:-$HOME/.cache}/cliphist/thumbs"
+mkdir -p "$thumbs"
+
+mapfile -t entries < <(cliphist list)
+((${#entries[@]})) || exit 0
+
+declare -A keep=()
+menu=""
+for line in "${entries[@]}"; do
+    id="${line%%$'\t'*}"
+    text="${line#*$'\t'}"
+    if [[ $text =~ ^\[\[\ binary\ data\ .*\ (png|jpeg|jpg|bmp|gif|webp)\ [0-9]+x[0-9]+\ \]\]$ ]]; then
+        thumb="$thumbs/$id.${BASH_REMATCH[1]}"
+        [[ -s $thumb ]] || cliphist decode <<<"$line" >"$thumb"
+        keep[$thumb]=1
+        menu+="img:$thumb:text:${text//:/∶}"$'\n'
+    else
+        # With images enabled wofi reads "img:" and "text:" as escapes, so
+        # show colons as a lookalike. Only the label changes; the copy is exact.
+        menu+="${text//:/∶}"$'\n'
+    fi
+done
+
+for f in "$thumbs"/*; do
+    [[ -e $f && -z ${keep[$f]:-} ]] && rm -f -- "$f"
+done
+
+# dmenu-print_line_num makes wofi return the chosen line's index (0-based).
+n="$(printf '%s' "$menu" | wofi --dmenu --allow-images --prompt clipboard \
+    -D image_size=96 -D dmenu-print_line_num=true)" || exit 0
+[[ $n =~ ^[0-9]+$ ]] && ((n < ${#entries[@]})) || exit 0
+cliphist decode <<<"${entries[$n]}" | wl-copy

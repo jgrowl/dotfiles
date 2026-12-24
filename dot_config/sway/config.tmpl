@@ -18,25 +18,14 @@ set $term foot
 # Your preferred application launcher
 # Note: pass the final command to swaymsg so that the resulting window can be opened
 # on the original workspace that the command was run on.
-#set $menu dmenu_path | wmenu | xargs swaymsg exec --
 # Make sure wofi can see Flatpak desktop files
-#set $menu wofi --show drun
 set $menu ~/bin/wofi-drun
 
 include /etc/sway/config-vars.d/*
 
 ### Output configuration
 #
-# Default wallpaper (more resolutions are available in /usr/share/backgrounds/sway/)
-#output * bg /usr/share/backgrounds/sway/Sway_Wallpaper_Blue_1920x1080.png fill
-#output * bg ~/Pictures/wallpaper.png fill
-
-#
-# Example configuration:
-#
-#   output HDMI-A-1 resolution 1920x1080 position 1920,0
-#
-# You can get the names of your outputs by running: swaymsg -t get_outputs
+# The background colour comes from theme.conf (see theme-toggle).
 # Outputs are configured by kanshi (~/.config/kanshi/config).
 
 # For Home use with specific monitor setup.
@@ -63,17 +52,7 @@ exec_always kanshictl reload
 
 ### Idle configuration
 #
-# Example configuration:
-#
-# exec swayidle -w \
-#          timeout 300 'swaylock -f -c 000000' \
-#          timeout 600 'swaymsg "output * power off"' resume 'swaymsg "output * power on"' \
-#          before-sleep 'swaylock -f -c 000000'
-#
-# This will lock your screen after 300 seconds of inactivity, then turn off
-# your displays after another 300 seconds, and turn your screens back on when
-# resumed. It will also lock your screen before your computer goes to sleep.
-## NOTE: Nothing to do here. There is a systemd swayidle service that handles swayidle
+# swayidle runs as a systemd user service (swayidle.service).
 
 ### Input configuration
 #
@@ -97,10 +76,7 @@ input * {
 # Customs:
 #
 
-    # Open common programs like browser
-    # bindsym $mod+Shift+Ctrl+n exec firefox
-    # bindsym $mod+Shift+Ctrl+p exec firefox -private
-
+    # Open the browser (normal and private window)
     # NOTE: In the future, if you find that librewolf is missing text in the url and title bars as well as the right click menu, there is probably
     # a problem with your XDG_DATA_DIR env variable. I have taken steps to prevent this from happening in the future but for now I'll leave this as docs
     # I'm currently doing this because for some reason the text in the url bar and title bars and right click menus is missing.
@@ -110,18 +86,29 @@ input * {
     bindsym $mod+Shift+Ctrl+n exec /usr/share/librewolf/librewolf --new-instance
     bindsym $mod+Shift+Ctrl+p exec /usr/share/librewolf/librewolf --new-instance --private-window
 
-    # Old wrong way?
-    #bindsym $mod+Shift+Ctrl+n exec MOZ_ENABLE_WAYLAND=1 GDK_BACKEND=wayland librewolf
-    #bindsym $mod+Shift+Ctrl+p exec MOZ_ENABLE_WAYLAND=1 GDK_BACKEND=wayland librewolf -private
-
-
     # Take a screenshot
-    # bindsym $mod+Print exec grimshot save output
-    # bindsym $mod+Shift+Ctrl+Print exec grimshot save area
     bindsym $mod+Print exec ~/.local/bin/grimshot-dated save output
     bindsym $mod+Shift+Ctrl+Print exec ~/.local/bin/grimshot-dated save area
+    # Select an area and annotate it in swappy (saved on exit, Ctrl+C copies)
+    bindsym $mod+Shift+Print exec ~/.local/bin/grimshot-dated annotate area
 
-    #bindsym $mod+Shift+Ctrl+space exec GDK_BACKEND=wayland ulauncher-toggle --no-extensions
+    # Clipboard history (cliphist.service records it)
+    bindsym $mod+Shift+v exec ~/.local/bin/clipboard-pick
+
+    # Notifications (mako): dismiss the newest, bring the last one back
+    bindsym $mod+n exec makoctl dismiss
+    bindsym $mod+Shift+n exec makoctl restore
+
+    # Volume and media keys; --locked keeps them working on the lock screen
+    bindsym --locked XF86AudioRaiseVolume exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+    bindsym --locked XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+    bindsym --locked XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+    bindsym --locked XF86AudioMicMute exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+    bindsym --locked XF86AudioPlay exec playerctl play-pause
+    bindsym --locked XF86AudioPause exec playerctl play-pause
+    bindsym --locked XF86AudioNext exec playerctl next
+    bindsym --locked XF86AudioPrev exec playerctl previous
+    bindsym --locked XF86AudioStop exec playerctl stop
 
     # Lock the system with password
     bindsym $mod+Shift+Ctrl+l exec /usr/bin/swaylock -C ~/.config/swaylock/config
@@ -323,8 +310,6 @@ for_window [app_id="looking-glass-client"] idle_inhibit fullscreen
 
 # Always inhibit whenever LG exists (strongest)
 # for_window [app_id="looking-glass-client"] idle_inhibit always
-
-#for_window [class=".*"] border none
 
 {{- if hasKey . "monitors" }}
 # Steam games open on the bottom-center monitor (identifier from local chezmoi data).

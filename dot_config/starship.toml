@@ -1,0 +1,40 @@
+# Prompt (starship). Same layout as the old spaceship prompt: the time, then
+# directory, git and tool versions, and a ☺ / ☹ prompt character on its own
+# line. Colours are ANSI names, so they follow the terminal's Tokyo Night
+# palette when theme-toggle switches it.
+"$schema" = "https://starship.rs/config-schema.json"
+
+format = "$time$all"
+add_newline = true
+
+[time]
+disabled = false
+time_format = "%H:%M:%S"
+format = "[$time]($style) "
+style = "yellow"
+
+[directory]
+style = "bold cyan"
+truncation_length = 4
+truncation_symbol = "…/"
+
+[git_branch]
+style = "bold purple"
+
+[git_status]
+style = "bold red"
+
+[cmd_duration]
+min_time = 2_000
+style = "bold yellow"
+
+[character]
+success_symbol = "[☺](bold green)"
+error_symbol = "[☹](bold red)"
+vimcmd_symbol = "[☺](bold blue)"
+
+# The version comes from `python --version`, which goes through a pyenv shim
+# and costs ~100 ms per prompt in any Python directory. Show the symbol and
+# virtualenv only; add $version back to the format to see it.
+[python]
+format = "via [${symbol}(\\($virtualenv\\) )]($style)"

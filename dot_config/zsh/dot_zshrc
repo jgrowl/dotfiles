@@ -112,6 +112,9 @@ fi
 # Initialize modules.
 source ${ZIM_HOME}/init.zsh
 
+# Prompt: starship (~/.config/starship.toml).
+(( $+commands[starship] )) && eval "$(starship init zsh)"
+
 # ------------------------------
 # Post-init module configuration
 # ------------------------------

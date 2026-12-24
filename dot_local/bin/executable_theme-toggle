@@ -103,6 +103,7 @@ apply() {
     use_variant waybar css colors.css "$mode"
     use_variant wofi css colors.css "$mode"
     use_variant alacritty toml colors.toml "$mode"   # alacritty reloads this itself
+    use_variant mako conf theme.conf "$mode"
     if [ -d "$cfg/foot" ]; then
         printf '# Current theme; written by theme-toggle.\n[main]\ninitial-color-theme=%s\n' "$mode" \
             > "$cfg/foot/theme.ini"
@@ -111,6 +112,7 @@ apply() {
     # Running programs. foot: SIGUSR1 = dark, SIGUSR2 = light (servers too).
     if [ "$mode" = light ]; then pkill -USR2 -x foot; else pkill -USR1 -x foot; fi
     pkill -USR2 -x waybar      # reload waybar's config and style
+    makoctl reload >/dev/null 2>&1
     apply_sway
     apply_tmux
     apply_nvim "$mode"

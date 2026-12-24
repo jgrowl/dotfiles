@@ -1,0 +1,23 @@
+# Notifications (mako). Colours: include below; theme-toggle rewrites theme.conf
+# from themes/{dark,light}.conf and runs `makoctl reload`.
+font=Noto Sans 11
+anchor=top-right
+layer=overlay
+width=420
+height=200
+margin=12
+padding=12
+border-size=2
+border-radius=10
+max-icon-size=48
+max-visible=5
+default-timeout=6000
+
+include=~/.config/mako/theme.conf
+
+[urgency=critical]
+default-timeout=0
+
+# `makoctl mode -t do-not-disturb` hides everything until toggled back.
+[mode=do-not-disturb]
+invisible=1

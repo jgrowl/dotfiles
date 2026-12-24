@@ -1,0 +1,7 @@
+# Screenshot annotation (swappy). `grimshot-dated annotate area` saves the
+# result next to the other screenshots on exit; Ctrl+C copies it.
+[Default]
+save_dir=$HOME/Pictures/Screenshots
+save_filename_format=%Y-%m-%dT%H-%M-%S%z-annotated.png
+show_panel=true
+early_exit=true

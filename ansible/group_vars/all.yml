@@ -47,6 +47,7 @@ apt_packages_base:
   - tmux
   - vim
   - zoxide
+  - starship
   - chezmoi
   - fzf
   - fd-find
@@ -107,7 +108,10 @@ apt_packages_desktop:
   - grimshot
   - slurp
   - wl-clipboard
-  - clipman
+  - cliphist
+  - mako-notifier
+  - playerctl
+  - swappy
   - wtype
   - wdisplays
   - wayland-utils

@@ -15,12 +15,12 @@ subject="${2:-}"
 file="${3:-}"
 
 if [[ -z "$action" || -z "$subject" ]]; then
-  print -u2 "Usage: grimshot-dated (copy|save|savecopy|check|usage) (active|screen|output|area|window) [FILE|-]"
+  print -u2 "Usage: grimshot-dated (copy|save|savecopy|annotate|check|usage) (active|screen|output|area|window) [FILE|-]"
   exit 2
 fi
 
-# Auto-generate a FILE only for save/savecopy when FILE not provided
-if [[ ( "$action" == "save" || "$action" == "savecopy" ) && -z "$file" ]]; then
+# Auto-generate a FILE only for save/savecopy/annotate when FILE not provided
+if [[ ( "$action" == "save" || "$action" == "savecopy" || "$action" == "annotate" ) && -z "$file" ]]; then
   year="$(date +%Y)"
   month="$(date +%m)"
 
@@ -36,6 +36,16 @@ if [[ ( "$action" == "save" || "$action" == "savecopy" ) && -z "$file" ]]; then
   # Use a portable filename (avoid ':' which appears in ISO strings)
   stamp="$(date +%Y-%m-%dT%H-%M-%S%z)"
   file="$outdir/$stamp.png"
+fi
+
+# annotate: open the shot in swappy, which writes FILE when it exits (Ctrl+C
+# in swappy also copies it). Nothing is saved if the selection is cancelled.
+if [[ "$action" == "annotate" ]]; then
+  tmp="$(mktemp --suffix=.png)"
+  trap 'rm -f -- "$tmp"' EXIT
+  grimshot save "$subject" "$tmp" >/dev/null && [[ -s "$tmp" ]] || exit 0
+  swappy -f "$tmp" -o "$file"
+  exit
 fi
 
 # Forward to grimshot

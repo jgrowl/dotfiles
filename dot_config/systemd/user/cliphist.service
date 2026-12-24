@@ -1,0 +1,16 @@
+[Unit]
+Description=Clipboard history (cliphist)
+PartOf=sway-session.target
+After=sway-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+# wl-paste runs `cliphist store` for each new clipboard selection. Copies that
+# a password manager marks as sensitive (CLIPBOARD_STATE=sensitive) are not
+# stored.
+ExecStart=/usr/bin/wl-paste --watch /usr/bin/cliphist store
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=sway-session.target

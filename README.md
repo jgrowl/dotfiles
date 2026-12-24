@@ -238,9 +238,9 @@ https://www.nerdfonts.com/font-downloads
 https://github.com/ryanoasis/nerd-fonts
 
 
-### Spaceship prompt
+### Prompt
 
-https://github.com/spaceship-prompt/spaceship-prompt
+starship (https://starship.rs), configured in `dot_config/starship.toml`.
 
 
 ### Audio stuff
