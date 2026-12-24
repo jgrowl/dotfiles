@@ -37,9 +37,7 @@ include /etc/sway/config-vars.d/*
 #   output HDMI-A-1 resolution 1920x1080 position 1920,0
 #
 # You can get the names of your outputs by running: swaymsg -t get_outputs
-# DP-3 = LG Electronics LG ULTRAGEAR (serial: 310NTABB2240)
 # output DP-3 adaptive_sync on resolution 2560x1440 position 2560,1080
-# DP-1 = LG Electronics LG ULTRAGEAR (serial: 410NTWG86233)
 # output DP-1 adaptive_sync on resolution 2560x1440 position 5120,1080
 #output DP-4 disable 
 
@@ -48,14 +46,13 @@ include /etc/sway/config-vars.d/*
 
 #Output HDMI-A-1 'RST 1to4          0x00000001' (focused)
 
-# DP-2 = Ancor Communications Inc VS278 (serial: FBLMQS084061)
 # output DP-2 resolution 1920x1080 position 3800,0
 #output DP-2 resolution 1920x1080 position 1920,0
 #mouse_warping output
 
 # For Home use with specific monitor setup.
 # If I change graphic cards or something, this should assign to specific monitors
-exec_always --no-startup-id ~/.local/share/chezmoi/scripts/sway-assign.sh
+exec_always --no-startup-id ~/.local/bin/sway-assign.sh
 
 #exec_always systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE; systemctl --user restart swayidle.service
 #exec_always systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE; systemctl --user start swayidle.service
@@ -354,8 +351,10 @@ for_window [app_id="looking-glass-client"] idle_inhibit fullscreen
 # assign [class="discord"] output DP-2
 
 #assign [class="^steam_app_[0-9]+$"] output DP-1
-# LG UltraGear currently connected as DP-1
-assign [class="^steam_app_[0-9]+$"] output "LG Electronics LG ULTRAGEAR 508BNGU0N119"
+{{- if hasKey . "monitors" }}
+# Steam games open on the bottom-center monitor (identifier from local chezmoi data).
+assign [class="^steam_app_[0-9]+$"] output {{ .monitors.bottom | quote }}
+{{- end }}
 
 
 # # # This is to fix a cs:go vulkcan screen resizing error. Use windowed mode in game, don't use fullscreen in sway, but just hide bars
@@ -380,7 +379,6 @@ include /etc/sway/config.d/*
 
 # # This is my old configuration with different monitor layout
 # Bottom Left
-# Output DP-6 'LG Electronics LG ULTRAGEAR 310NTABB2240'
 # 2560x1440 @ 143.973 Hz
 #output DP-6 resolution 2560x1440 position 0,1080
 
@@ -391,17 +389,14 @@ include /etc/sway/config.d/*
 #output DP-4 resolution 640x480 position 2560,1080
 
 # Top Left
-# HDMI-A-2 'Ancor Communications Inc VS278 E1LMQS012796'
 #output HDMI-A-2 resolution 1920x1080 position 1440,2560
 #output HDMI-A-2 disable 
 #output HDMI-A-2 resolution 1920x1080 position 0,0
 
-# HDMI-A-1 = Ancor Communications Inc VS278 (serial: E1LMQS012796)
 #output HDMI-A-1 resolution 1920x1080 position 0,0
 
 # Top Right
 # (Shows up as DP, but uses HDMI cable with adapter)
-# Output DP-5 'Ancor Communications Inc VS278 FBLMQS084061'
 #output DP-5 resolution 1920x1080 position 4480,1440
 #output DP-5 resolution 1920x1080 position 1920,0
 

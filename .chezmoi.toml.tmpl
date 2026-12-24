@@ -4,8 +4,11 @@
   - hw: detected by scripts/detect-hardware.sh (GPU/CPU vendors, VM guest).
     Re-run `chezmoi init` after changing hardware.
   - Feature flags are asked once and then kept from the existing config.
-  - cryptunlock (machine-local LAN addresses) is carried over unchanged and is
-    never stored in the repository.
+  - cryptunlock (machine-local LAN addresses), monitors (output identifiers,
+    which include serial numbers) and location (gammastep latitude/longitude)
+    are carried over unchanged and are never stored in the repository. Add
+    them by hand to ~/.config/chezmoi/chezmoi.toml; templates skip them when
+    absent.
 */ -}}
 {{- $hw := output "sh" (joinPath .chezmoi.sourceDir "scripts/detect-hardware.sh") | fromJson -}}
 {{- $desktop := promptBoolOnce . "desktop" "Desktop machine (sway session and GUI apps)" false -}}
@@ -27,7 +30,9 @@
 {{- end -}}
 {{- $vmHost := promptBoolOnce . "vmHost" "VM passthrough host (libvirt and looking-glass)" false -}}
 {{- $data := dict "desktop" $desktop "useKanshi" $useKanshi "gaming" $gaming "dev" $dev "containers" $containers "ollama" $ollama "nvidiaCompute" $nvidiaCompute "vmHost" $vmHost "hw" $hw -}}
-{{- if hasKey . "cryptunlock" -}}
-{{-   $data = set $data "cryptunlock" .cryptunlock -}}
+{{- range $key := list "cryptunlock" "monitors" "location" -}}
+{{-   if hasKey $ $key -}}
+{{-     $data = set $data $key (index $ $key) -}}
+{{-   end -}}
 {{- end -}}
 {{ dict "data" $data | toToml }}

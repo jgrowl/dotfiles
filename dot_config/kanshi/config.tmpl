@@ -1,39 +1,43 @@
+{{- /* Output identifiers (with serial numbers) come from local chezmoi data:
+       data.monitors.{top,middle,bottom,left,right} in ~/.config/chezmoi/chezmoi.toml */ -}}
+{{ if hasKey . "monitors" -}}
 profile home {
     # Top center — HDMI-A-1
-    output "LG Electronics LG ULTRAGEAR 606BNTE0Y865" {
+    output "{{ .monitors.top }}" {
         mode 2560x1440@143.991Hz
         position 1440,0
         transform normal
     }
 
     # Middle center — DP-4
-    output "LG Electronics LG ULTRAGEAR 601BNRK48574" {
+    output "{{ .monitors.middle }}" {
         mode 2560x1440@179.959Hz
         position 1440,1440
         transform normal
     }
 
     # Bottom center — HDMI-A-3
-    output "LG Electronics LG ULTRAGEAR 508BNGU0N119" {
+    output "{{ .monitors.bottom }}" {
         mode 2560x1440@143.991Hz
         position 1440,2880
         transform normal
     }
 
     # Left portrait — HDMI-A-2
-    output "LG Electronics LG ULTRAGEAR 407NTEP51236" {
+    output "{{ .monitors.left }}" {
         mode 2560x1440@99.946Hz
         position 0,2400
         transform 90
     }
 
     # Right portrait — DP-5
-    output "LG Electronics LG ULTRAGEAR 410NTWG86233" {
+    output "{{ .monitors.right }}" {
         mode 2560x1440@143.973Hz
         position 4000,2400
         transform 270
     }
 }
+{{- end }}
 
 profile laptop {
     output eDP-1 enable

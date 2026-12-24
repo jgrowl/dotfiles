@@ -1,0 +1,19 @@
+[Unit]
+Description=Adjust screen color temperature with Gammastep
+Documentation=man:gammastep(1)
+PartOf=sway-session.target
+After=sway-session.target
+
+[Service]
+{{- /* Latitude/longitude come from local chezmoi data (data.location); without
+       them gammastep falls back to its geoclue2 location provider. */}}
+{{- if hasKey . "location" }}
+ExecStart=/usr/bin/gammastep -m wayland -l {{ .location.latitude }}:{{ .location.longitude }} -t 6500:3500
+{{- else }}
+ExecStart=/usr/bin/gammastep -m wayland -t 6500:3500
+{{- end }}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=sway-session.target

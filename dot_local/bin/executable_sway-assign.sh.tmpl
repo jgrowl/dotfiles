@@ -1,0 +1,31 @@
+#!/bin/bash
+# Move workspaces to fixed monitors, matched by serial number so the mapping
+# survives connector renumbering (e.g. after changing graphics cards).
+# Run by sway on every config load.
+#
+# Monitor identifiers come from local chezmoi data (data.monitors in
+# ~/.config/chezmoi/chezmoi.toml); the serial is the last word of each.
+set -eu
+
+outputs_json="$(swaymsg -t get_outputs -r)"
+
+assign() {
+    local workspace="$1" serial="$2" label="$3" output
+    output="$(printf '%s\n' "$outputs_json" | jq -r --arg s "$serial" '.[] | select(.serial==$s) | .name' | head -n1)"
+    if [ -n "$output" ] && [ "$output" != "null" ]; then
+        echo "Assigning workspace $workspace to $output ($label)"
+        swaymsg "workspace number $workspace; move workspace to output $output"
+    fi
+}
+
+{{- $monitors := dig "monitors" dict . }}
+{{- range $entry := list
+      (list "1" "bottom" "bottom center")
+      (list "2" "right" "right portrait")
+      (list "3" "left" "left portrait")
+      (list "4" "topRight" "top right") }}
+{{-   $id := get $monitors (index $entry 1) }}
+{{-   if $id }}
+assign {{ index $entry 0 }} {{ splitList " " $id | last | quote }} {{ index $entry 2 | quote }}
+{{-   end }}
+{{- end }}
