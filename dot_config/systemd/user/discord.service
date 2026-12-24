@@ -1,10 +1,13 @@
 [Unit]
 Description=Discord (Flatpak)
-After=sway-session.target
+After=sway-session.target waybar.service
 PartOf=sway-session.target
 
 [Service]
 Type=simple
+# Electron registers its tray icon once, when it starts, so wait (up to 10 s)
+# for waybar's tray watcher. If waybar is restarted later, restart this too.
+ExecStartPre=/bin/sh -c 'for i in $(seq 100); do busctl --user status org.kde.StatusNotifierWatcher >/dev/null 2>&1 && exit 0; sleep 0.1; done'
 
 # Prefer Wayland for Electron
 #Environment=ELECTRON_OZONE_PLATFORM_HINT=wayland
@@ -19,6 +22,9 @@ Environment=GDK_BACKEND=x11
 Environment=ELECTRON_OZONE_PLATFORM_HINT=x11
 
 ExecStart=/usr/bin/flatpak run com.discordapp.Discord
+# Flatpak moves the app into its own scope, outside this unit's cgroup, so
+# stopping the unit would leave Discord running. Stop it explicitly.
+ExecStop=/usr/bin/flatpak kill com.discordapp.Discord
 
 #ExecStart=/usr/bin/flatpak run com.discordapp.Discord
 
