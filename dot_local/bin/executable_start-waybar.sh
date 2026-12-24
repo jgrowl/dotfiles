@@ -8,7 +8,7 @@ for _ in $(seq 1 50); do
   fi
   # Fallback: try to infer SWAYSOCK if not exported yet
   if [ -z "${SWAYSOCK:-}" ]; then
-    c="$(ls "${XDG_RUNTIME_DIR:-/run/user/$UID}"/sway-ipc.*.sock 2>/dev/null | head -n1)"
+    c="$(ls "${XDG_RUNTIME_DIR:-/run/user/$UID}"/sway-ipc.*.sock 2>/dev/null | head -n1 || true)"
     [ -n "$c" ] && export SWAYSOCK="$c"
   fi
   sleep 0.2

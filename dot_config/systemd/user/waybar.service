@@ -1,5 +1,8 @@
 [Unit]
 Description=Waybar
+# Prevent flapping if Sway is bouncing
+StartLimitIntervalSec=10
+StartLimitBurst=5
 PartOf=sway-session.target
 After=graphical-session.target
 ConditionEnvironment=WAYLAND_DISPLAY
@@ -11,9 +14,6 @@ ExecStart=%h/.local/bin/start-waybar.sh
 # <-- change these lines:
 Restart=always
 RestartSec=1
-# Optional: prevent flapping if Sway is bouncing
-StartLimitIntervalSec=10
-StartLimitBurst=5
 
 [Install]
 WantedBy=sway-session.target

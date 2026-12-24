@@ -69,24 +69,18 @@ exec_always --no-startup-id ~/.local/share/chezmoi/scripts/sway-assign.sh
 #exec_always systemctl --user import-environment \
 #  WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
 
-exec_always {
-    systemctl --user import-environment WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
-    #systemctl --user start graphical-session.target
-    systemctl --user restart graphical-session.target
+# Publish the session environment, then start the session target once. Lines in
+# a sway `exec { }` block run concurrently, so chain these to keep the order.
+# sway-session.target pulls in graphical-session.target, and each service starts
+# through its own WantedBy= (waybar, swayidle, discord, 1password, gammastep,
+# steam, kanshi). Use `exec`, not `exec_always`: a config reload must not restart
+# Steam (and any running game) or the other session services.
+# DISPLAY is imported here because /etc/sway/config.d is included further down,
+# after these commands run, and X11 clients (discord, 1password) need it.
+exec "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && systemctl --user start sway-session.target"
 
-    # Kick off your user-session target (waybar, clipman, etc. hang off this)
-    #systemctl --user start sway-session.target
-    systemctl --user restart sway-session.target
-
-    systemctl --user restart swayidle.service
-    systemctl --user restart waybar.service
-
-
-    systemctl --user restart discord.service
-    systemctl --user restart steam.service
-    systemctl --user restart 1password.service
-    systemctl --user restart kanshi.service
-}
+# Re-apply the kanshi output profile on reload without restarting the daemon.
+exec_always kanshictl reload
 
 
 
