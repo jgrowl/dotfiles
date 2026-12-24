@@ -10,7 +10,7 @@ systemd-run --user -p NoNewPrivileges=no --pty /bin/bash
 
 ## Defaults, Keys, Assumptions
 
-See sway config for bindings
+See [KEYBINDINGS.md](KEYBINDINGS.md) for a cheat sheet of the sway, tmux, zsh and Neovim bindings.
 
 
 ## install debian >12
