@@ -19,6 +19,7 @@
 {{- if glob "/sys/class/power_supply/BAT*" }}
     "battery",
 {{- end }}
+    "custom/theme",
     "clock",
     "tray"
   ],
@@ -40,6 +41,13 @@
     },
     "tooltip": true,
     "separate-outputs": true
+  },
+
+  "custom/theme": {
+    "exec": "$HOME/.local/bin/theme-toggle waybar",
+    "return-type": "json",
+    "interval": "once",
+    "on-click": "$HOME/.local/bin/theme-toggle"
   },
 
   "clock": {

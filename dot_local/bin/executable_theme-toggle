@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# Switch the desktop between the dark (Tokyo Night night) and light (Tokyo
+# Night day) themes.
+#
+#   theme-toggle            toggle dark <-> light
+#   theme-toggle dark|light set a mode
+#   theme-toggle status     print the mode
+#   theme-toggle waybar     print the waybar module JSON
+#
+# Each app keeps both palettes under ~/.config/<app>/themes/{dark,light}.*.
+# This script copies the chosen one over the app's "current" file (created
+# once by chezmoi, then left alone so `chezmoi apply` keeps the choice), then
+# tells running programs to pick it up. Apps that are not installed or not
+# running are skipped.
+set -u
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/theme"
+mode_file="$state_dir/mode"
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+current_mode() {
+    local mode
+    mode="$(head -n1 "$mode_file" 2>/dev/null)"
+    [ "$mode" = light ] && echo light || echo dark
+}
+
+# Copy themes/<mode>.<ext> over the app's current-theme file, if both exist.
+use_variant() {
+    local dir="$1" ext="$2" target="$3" mode="$4"
+    if [ -f "$cfg/$dir/themes/$mode.$ext" ] && [ -d "$cfg/$dir" ]; then
+        cp -f "$cfg/$dir/themes/$mode.$ext" "$cfg/$dir/$target"
+    fi
+}
+
+apply_tmux() {
+    command -v tmux >/dev/null 2>&1 || return 0
+    local sock
+    for sock in "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"/*; do
+        [ -S "$sock" ] || continue
+        tmux -S "$sock" list-sessions >/dev/null 2>&1 || continue
+        # Catppuccin bakes colours into options it only sets once, so clear its
+        # generated options and re-source the config to rebuild them.
+        tmux -S "$sock" show -g 2>/dev/null | awk '/^@(catppuccin|_ctp)_/ { print $1 }' |
+            while read -r opt; do tmux -S "$sock" set -gu "$opt"; done
+        tmux -S "$sock" source-file ~/.tmux.conf >/dev/null 2>&1
+    done
+}
+
+apply_nvim() {
+    command -v nvim >/dev/null 2>&1 || return 0
+    local sock pid
+    for sock in "${XDG_RUNTIME_DIR:-/tmp}"/nvim.*.0; do
+        [ -S "$sock" ] || continue
+        # Sockets are named nvim.<pid>.0; killed instances leave theirs behind.
+        pid="${sock##*/nvim.}"
+        kill -0 "${pid%.0}" 2>/dev/null || continue
+        # In the background: an instance blocked at a prompt must not stall the
+        # toggle. One that does not answer within 2 s keeps its old background.
+        timeout 2 nvim --server "$sock" --remote-expr "execute('set background=$1')" >/dev/null 2>&1 &
+    done
+}
+
+apply_sway() {
+    command -v swaymsg >/dev/null 2>&1 || return 0
+    [ -f "$cfg/sway/theme.conf" ] || return 0
+    # Run the theme's client.* lines as one command list.
+    local cmds
+    cmds="$(grep '^client\.' "$cfg/sway/theme.conf" | paste -sd ';')"
+    [ -n "$cmds" ] && swaymsg -q "$cmds" >/dev/null 2>&1
+}
+
+apply_gtk() {
+    command -v gsettings >/dev/null 2>&1 || return 0
+    if [ "$1" = light ]; then
+        gsettings set org.gnome.desktop.interface color-scheme prefer-light
+        gsettings set org.gnome.desktop.interface gtk-theme Adwaita
+    else
+        gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+        gsettings set org.gnome.desktop.interface gtk-theme Adwaita-dark
+    fi
+}
+
+apply() {
+    local mode="$1"
+    mkdir -p "$state_dir"
+    printf '%s\n' "$mode" > "$mode_file"
+
+    use_variant tmux conf theme.conf "$mode"
+    use_variant sway conf theme.conf "$mode"
+    use_variant waybar css colors.css "$mode"
+    use_variant wofi css colors.css "$mode"
+    use_variant alacritty toml colors.toml "$mode"   # alacritty reloads this itself
+    if [ -d "$cfg/foot" ]; then
+        printf '# Current theme; written by theme-toggle.\n[main]\ninitial-color-theme=%s\n' "$mode" \
+            > "$cfg/foot/theme.ini"
+    fi
+
+    # Running programs. foot: SIGUSR1 = dark, SIGUSR2 = light (servers too).
+    if [ "$mode" = light ]; then pkill -USR2 -x foot; else pkill -USR1 -x foot; fi
+    pkill -USR2 -x waybar      # reload waybar's config and style
+    apply_sway
+    apply_tmux
+    apply_nvim "$mode"
+    apply_gtk "$mode"
+    return 0
+}
+
+case "${1:-toggle}" in
+    toggle) [ "$(current_mode)" = dark ] && apply light || apply dark ;;
+    dark | light) apply "$1" ;;
+    status) current_mode ;;
+    waybar)
+        if [ "$(current_mode)" = light ]; then
+            printf '{"text": "\U000F05A8", "tooltip": "Light theme (click for dark)", "class": "light"}\n'
+        else
+            printf '{"text": "\U000F0594", "tooltip": "Dark theme (click for light)", "class": "dark"}\n'
+        fi
+        ;;
+    *)
+        echo "usage: theme-toggle [toggle|dark|light|status|waybar]" >&2
+        exit 2
+        ;;
+esac

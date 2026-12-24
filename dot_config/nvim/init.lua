@@ -751,10 +751,20 @@ require('lazy').setup({
     priority = 1000, -- Make sure to load this before all the other start plugins.
     config = function()
       require('tokyonight').setup {
+        style = 'night', -- used when 'background' is dark
+        light_style = 'day', -- used when 'background' is light
         styles = { comments = { italic = false } },
       }
-      -- Other styles: 'tokyonight-storm', 'tokyonight-moon', or 'tokyonight-day'.
-      vim.cmd.colorscheme 'tokyonight-night'
+
+      -- Follow the desktop theme chosen with `theme-toggle`, which saves 'dark'
+      -- or 'light' here and sets 'background' in running Neovim instances.
+      -- Setting 'background' also stops Neovim guessing it from the terminal.
+      local mode_file = (vim.env.XDG_STATE_HOME or (vim.env.HOME .. '/.local/state')) .. '/theme/mode'
+      local ok, lines = pcall(vim.fn.readfile, mode_file, '', 1)
+      vim.o.background = (ok and lines[1] == 'light') and 'light' or 'dark'
+
+      -- Plain 'tokyonight' picks `style` or `light_style` from 'background'.
+      vim.cmd.colorscheme 'tokyonight'
     end,
   },
 

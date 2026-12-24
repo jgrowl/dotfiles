@@ -1,11 +1,6 @@
-/* Palette: Tokyo Night (night), shared with waybar, tmux and the terminals. */
-@define-color bg #1a1b26;
-@define-color bg_highlight #292e42;
-@define-color border #3b4261;
-@define-color fg #c0caf5;
-@define-color fg_dark #a9b1d6;
-@define-color comment #565f89;
-@define-color blue #7aa2f7;
+/* Colours: Tokyo Night, dark or light. theme-toggle rewrites colors.css from
+   themes/{dark,light}.css. */
+@import "colors.css";
 
 /* === Base window === */
 window {

@@ -1,0 +1,15 @@
+/* Palette: Tokyo Night (day). Keep in step with the dark file next to this one. */
+@define-color bg #e1e2e7;
+@define-color bg_dark #d0d5e3;
+@define-color bg_highlight #c4c8da;
+@define-color border #a8aecb;
+@define-color fg #3760bf;
+@define-color fg_dark #6172b0;
+@define-color comment #848cb5;
+@define-color blue #2e7de9;
+@define-color cyan #007197;
+@define-color magenta #9854f1;
+@define-color green #587539;
+@define-color yellow #8c6c3e;
+@define-color orange #b15c00;
+@define-color red #f52a65;
