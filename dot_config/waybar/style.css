@@ -63,8 +63,12 @@ window#waybar {
 }
 
 #custom-theme { color: @yellow; }
+#idle_inhibitor { color: @comment; }
+#idle_inhibitor.activated { color: @orange; }
+#custom-dnd { color: @comment; }
+#custom-dnd.on { color: @red; }
 
-#custom-displays, #pulseaudio, #network, #cpu, #memory, #battery, #custom-theme, #clock, #tray {
+#custom-displays, #pulseaudio, #network, #cpu, #memory, #battery, #idle_inhibitor, #custom-dnd, #custom-theme, #clock, #tray {
   padding: 0 12px;
 }
 

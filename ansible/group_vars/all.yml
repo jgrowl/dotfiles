@@ -48,6 +48,7 @@ apt_packages_base:
   - vim
   - zoxide
   - starship
+  - lazygit
   - chezmoi
   - fzf
   - fd-find
@@ -57,7 +58,6 @@ apt_packages_base:
   - bc
   - file
   - locate
-  - powerline
   - ncurses-term
   - man-db
   - manpages
@@ -321,5 +321,4 @@ apt_packages_manual:
   base:
     - yazi
   desktop:
-    - ulauncher
     - zoom

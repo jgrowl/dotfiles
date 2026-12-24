@@ -1,0 +1,8 @@
+# lazygit settings. Neovim opens lazygit in a floating terminal (Space gg);
+# tmux opens it in a popup (Ctrl-a G).
+os:
+  # Inside Neovim's terminal, open files in that Neovim instead of a nested
+  # one. Elsewhere this starts a normal nvim.
+  editPreset: nvim-remote
+gui:
+  nerdFontsVersion: "3"

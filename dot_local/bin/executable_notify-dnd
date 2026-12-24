@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Do-not-disturb for mako notifications.
+#
+#   notify-dnd            toggle do-not-disturb
+#   notify-dnd waybar     print the waybar module JSON
+#
+# mako hides notifications in its "do-not-disturb" mode (see the mode section
+# in ~/.config/mako/config); they stay queued and show once the mode is off.
+# Critical notifications are hidden too.
+set -u
+
+dnd_on() { makoctl mode 2>/dev/null | grep -qx do-not-disturb; }
+
+case "${1:-toggle}" in
+    toggle)
+        makoctl mode -t do-not-disturb >/dev/null
+        pkill -RTMIN+8 -x waybar   # refresh the waybar bell (signal 8)
+        ;;
+    waybar)
+        if dnd_on; then
+            printf '{"text": "\U000F009B", "tooltip": "Do not disturb: on (click to turn off)", "class": "on"}\n'
+        else
+            printf '{"text": "\U000F009A", "tooltip": "Notifications on (click for do not disturb)", "class": "off"}\n'
+        fi
+        ;;
+    *)
+        echo "usage: notify-dnd [toggle|waybar]" >&2
+        exit 2
+        ;;
+esac

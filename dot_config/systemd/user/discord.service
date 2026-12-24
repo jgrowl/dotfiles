@@ -5,8 +5,8 @@ PartOf=sway-session.target
 
 [Service]
 Type=simple
-# Electron registers its tray icon once, when it starts, so wait (up to 10 s)
-# for waybar's tray watcher. If waybar is restarted later, restart this too.
+# The tray icon only appears if waybar's tray watcher exists when the app starts
+# (later waybar restarts are fine; the app re-registers), so wait up to 10 s.
 ExecStartPre=/bin/sh -c 'for i in $(seq 100); do busctl --user status org.kde.StatusNotifierWatcher >/dev/null 2>&1 && exit 0; sleep 0.1; done'
 
 # Prefer Wayland for Electron

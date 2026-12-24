@@ -19,6 +19,8 @@
 {{- if glob "/sys/class/power_supply/BAT*" }}
     "battery",
 {{- end }}
+    "idle_inhibitor",
+    "custom/dnd",
     "custom/theme",
     "clock",
     "tray"
@@ -48,6 +50,21 @@
     "return-type": "json",
     "interval": "once",
     "on-click": "$HOME/.local/bin/theme-toggle"
+  },
+
+  "idle_inhibitor": {
+    "format": "{icon}",
+    "format-icons": { "activated": "󰅶", "deactivated": "󰛊" },
+    "tooltip-format-activated": "Staying awake (click to allow screen lock)",
+    "tooltip-format-deactivated": "Screen locks when idle (click to stay awake)"
+  },
+
+  "custom/dnd": {
+    "exec": "$HOME/.local/bin/notify-dnd waybar",
+    "return-type": "json",
+    "interval": "once",
+    "signal": 8,
+    "on-click": "$HOME/.local/bin/notify-dnd"
   },
 
   "clock": {

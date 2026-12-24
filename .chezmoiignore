@@ -36,6 +36,7 @@ ansible/**
 .config/systemd/user/swayidle.service
 .config/systemd/user/waybar.service
 .local/bin/clipboard-pick
+.local/bin/notify-dnd
 .local/bin/digikam-appimage
 .local/bin/grimshot-dated
 .local/bin/start-waybar.sh

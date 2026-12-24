@@ -1,10 +1,12 @@
-# dotfiles 
+# dotfiles
 
+To run ansible from inside the sway session without switching to another tty,
+start a shell that is allowed to gain privileges. The session sets
+NoNewPrivileges (Steam's container runtime complained it was too open):
 
-# When you want to run ansible and don't want to jump into another tty. You'll need this because Privileges have been turned off for sway session
-# This was primarily to make steam happy because the container thing complained that it was too open.
-
+```
 systemd-run --user -p NoNewPrivileges=no --pty /bin/bash
+```
 
 
 
@@ -132,20 +134,9 @@ The package list is `/etc/sway-session-guard/packages`
 `mkdir -p ~/.tmux/plugins`
 `git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`
 
-### powerline
-
-`apt install powerline fonts-powerline`
-
-###  Ulauncher
-
-https://ulauncher.io/#Download
-https://github.com/Ulauncher/Ulauncher/releases/tag/v6.0.0-beta19
-
 ### tmux
 
-If catppuccin isn't loaded, then install by 
-
-`Ctrl+B` then `I`
+If catppuccin isn't loaded, install the plugins with `Ctrl+a` then `I`.
 
 https://tmuxcheatsheet.com/
 
@@ -172,7 +163,7 @@ You have to go to download a release on github or otherwise aquire it. Download,
 
 https://github.com/joshmedeski/sesh
 
-inside zsh:  Ctrl+s
+Inside zsh: `Alt+s`. Inside tmux: `Ctrl+a T`.
 
 inside tmux: CTRL+b T
 

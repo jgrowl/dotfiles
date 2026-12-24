@@ -98,6 +98,8 @@ input * {
     # Notifications (mako): dismiss the newest, bring the last one back
     bindsym $mod+n exec makoctl dismiss
     bindsym $mod+Shift+n exec makoctl restore
+    # Do not disturb (also on the waybar bell)
+    bindsym $mod+Shift+d exec ~/.local/bin/notify-dnd
 
     # Volume and media keys; --locked keeps them working on the lock screen
     bindsym --locked XF86AudioRaiseVolume exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
@@ -298,7 +300,14 @@ gaps outer 3
 include ~/.config/sway/theme.conf
 
 
-for_window [app_id="ulauncher"] border none
+# Float small tool windows and dialogs instead of tiling them.
+for_window [app_id="(?i)pwvucontrol|pavucontrol|helvum|wdisplays|nm-connection-editor|blueman-manager"] floating enable
+for_window [title="^(nvtop|nvitop|nvidia-smi)-monitor$"] floating enable, resize set 1200 800
+for_window [app_id="^xdg-desktop-portal-gtk$"] floating enable
+for_window [window_role="(?i)pop-up|dialog|bubble"] floating enable
+for_window [window_type="dialog"] floating enable
+for_window [app_id="(?i)^(firefox|librewolf)$" title="^Picture-in-Picture$"] floating enable, sticky enable
+for_window [app_id="^swappy$"] floating enable
 
 #for_window [app_id="looking-glass-client"] idle_inhibit focus border none
 

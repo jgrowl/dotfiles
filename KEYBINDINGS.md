@@ -8,6 +8,7 @@ truth; if this sheet disagrees with them, the config wins.
 | --- | --- |
 | Sway | `dot_config/sway/config.tmpl` |
 | tmux | `dot_tmux.conf` |
+| lazygit | `dot_config/lazygit/config.yml` |
 | zsh | `dot_config/zsh/dot_zshrc` |
 | Neovim | `dot_config/nvim/init.lua`, `lua/config/keymaps.lua`, `lua/plugins/*.lua`, `lua/kickstart/plugins/gitsigns.lua` |
 | Waybar clicks | `dot_config/waybar/config` |
@@ -47,6 +48,7 @@ In Neovim, `<Space>sk` searches every live keymap, and pausing after
 | `Super+Shift+v` | Clipboard history picker (images show thumbnails) |
 | `Super+n` | Dismiss the newest notification |
 | `Super+Shift+n` | Bring back the last dismissed notification |
+| `Super+Shift+d` | Toggle do-not-disturb (notifications wait until it's off) |
 
 ### Media keys
 
@@ -100,6 +102,8 @@ These also work while the screen is locked.
 
 | Click | Action |
 | --- | --- |
+| Coffee cup | Keep the screen awake (no idle lock) until clicked again |
+| Bell | Toggle do-not-disturb |
 | Sun/moon icon | Toggle the dark/light theme |
 | Monitor icon | Open/close wdisplays |
 | Volume, left click | Open/close the volume mixer (pwvucontrol) |
@@ -130,7 +134,10 @@ windows and panes are numbered from 1.
 | Keys | Action |
 | --- | --- |
 | `C-a C-a` | Send a literal `Ctrl+a` to the program |
+| `Ctrl+h/j/k/l` | Move between panes; inside Neovim, between its windows first (no prefix) |
+| `C-a C-l` | Clear the screen (plain `Ctrl+l` now moves panes) |
 | `C-a T` | Session picker (sesh + fzf; see below) |
+| `C-a G` | lazygit in a popup |
 | `C-a Escape` | Copy mode (vi keys) |
 | `C-a g` | Open the pane's directory in gThumb |
 | `C-a f` | Open the pane's directory in Thunar |
@@ -191,7 +198,7 @@ The leader is `Space`.
 | Keys | Action |
 | --- | --- |
 | `Esc` | Clear search highlighting |
-| `Ctrl+h/j/k/l` | Move between windows |
+| `Ctrl+h/j/k/l` | Move between windows, and on into tmux panes at the edge |
 | `Q` | Record a macro (`q` is disabled to avoid accidental recording) |
 | `Esc Esc` (terminal) | Leave terminal mode |
 | `Space e` | File explorer (mini.files) at the current file; `=` applies edits |
@@ -251,10 +258,11 @@ The leader is `Space`.
 | `Tab` / `Shift+Tab` | Jump through snippet fields |
 | `Ctrl+k` | Toggle signature help |
 
-### Git (gitsigns)
+### Git
 
 | Keys | Action |
 | --- | --- |
+| `Space gg` | lazygit in a floating window (`e` on a file opens it here) |
 | `]c` / `[c` | Next / previous change |
 | `Space hs` | Stage/unstage the hunk (or selected lines) |
 | `Space hr` | Reset the hunk (or selected lines) |
@@ -290,4 +298,3 @@ quote, `ab` bracket, …); add `n`/`l` for the next/last one (`cinq`).
 | `Space mN` | New chat: OpenAI |
 | `Space mG` | New chat: Gemini (HTTP API) |
 | `Space mA` | New chat: Gemini CLI (ACP) |
-| `Space gP` | gp.nvim persistent project chat |
