@@ -38,6 +38,7 @@ ansible/**
 .local/bin/clipboard-pick
 .local/bin/notify-dnd
 .local/bin/power-menu
+.local/bin/sway-session-services
 .local/bin/dropdown-terminal
 .local/bin/digikam-appimage
 .local/bin/grimshot-dated

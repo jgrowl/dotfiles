@@ -32,18 +32,14 @@ include /etc/sway/config-vars.d/*
 # If I change graphic cards or something, this should assign to specific monitors
 exec_always --no-startup-id ~/.local/bin/sway-assign.sh
 
-# Publish the session environment, then start the session target once. Lines in
-# a sway `exec { }` block run concurrently, so chain these to keep the order.
-# sway-session.target pulls in graphical-session.target, and each service starts
-# through its own WantedBy= (waybar, swayidle, discord, 1password, gammastep,
-# steam, kanshi). Use `exec`, not `exec_always`: a config reload must not restart
-# Steam (and any running game) or the other session services.
-# DISPLAY is imported here because /etc/sway/config.d is included further down,
-# after these commands run, and X11 clients (discord, 1password) need it.
-# The command then waits for sway to shut down and stops the target, so the
-# services stop with the session instead of crash-looping against a dead
-# display and start fresh at the next login.
-exec "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TYPE && systemctl --user start sway-session.target && swaymsg -t subscribe '[\"shutdown\"]'; systemctl --user stop sway-session.target; systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK"
+# Start the session services. sway-session.target pulls in
+# graphical-session.target, and each service starts through its own WantedBy=
+# (waybar, swayidle, discord, 1password, gammastep, steam, kanshi). The script
+# publishes the session environment, starts the target, and stops it when sway
+# exits, so services don't crash-loop against a dead display. Use `exec`, not
+# `exec_always`: a config reload must not restart Steam (and any running game)
+# or the other session services.
+exec ~/.local/bin/sway-session-services
 
 # Re-apply the kanshi output profile on reload without restarting the daemon.
 exec_always kanshictl reload

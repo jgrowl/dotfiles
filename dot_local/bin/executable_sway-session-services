@@ -1,0 +1,25 @@
+#!/bin/sh
+# Run by sway's config (`exec`) once per sway start. Ties sway-session.target
+# to this sway instance: starts it now and stops it when sway exits, so the
+# session services (waybar, kanshi, discord, ...) don't crash-loop against a
+# dead display and start fresh at the next login.
+#
+# Kept as a script because sway passes backslash escapes in an exec line
+# through literally, which broke the JSON given to `swaymsg -t subscribe`.
+
+# A previous sway that crashed or was killed leaves the target active and its
+# services failed (some at their start limit). Clear that first, or `start`
+# below does nothing.
+systemctl --user stop sway-session.target
+systemctl --user reset-failed
+
+# DISPLAY is imported because X11 clients (discord, 1password) need it.
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP XDG_SESSION_TYPE || exit 1
+systemctl --user start sway-session.target || exit 1
+
+# Blocks until sway sends its shutdown event; also returns if sway dies and
+# the socket closes.
+swaymsg -t subscribe '["shutdown"]' >/dev/null
+
+systemctl --user stop sway-session.target
+systemctl --user unset-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK
