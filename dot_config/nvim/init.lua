@@ -138,6 +138,18 @@ vim.api.nvim_create_autocmd('TextYankPost', {
   end,
 })
 
+-- Spell check prose: misspellings are underlined. `]s`/`[s` jump between them,
+-- `z=` suggests fixes, `zg` adds a word to ~/.config/nvim/spell/.
+vim.api.nvim_create_autocmd('FileType', {
+  desc = 'Spell check prose',
+  group = vim.api.nvim_create_augroup('prose-spell', { clear = true }),
+  pattern = { 'markdown', 'gitcommit', 'text' },
+  callback = function()
+    vim.opt_local.spell = true
+    vim.opt_local.spelllang = 'en_us'
+  end,
+})
+
 -- [[ Diagnostics and floating windows ]]
 -- Neovim 0.11+ disables diagnostic virtual text by default; show it again.
 vim.diagnostic.config {
