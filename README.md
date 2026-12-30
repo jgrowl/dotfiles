@@ -9,15 +9,12 @@ systemd-run --user -p NoNewPrivileges=no --pty /bin/bash
 ```
 
 
-
 ## Defaults, Keys, Assumptions
 
 See [KEYBINDINGS.md](KEYBINDINGS.md) for a cheat sheet of the sway, tmux, zsh and Neovim bindings.
 
 
 ## install debian >12
-
-### lazy.nvim
 
 ### change sources.list to sid/unstable
 
@@ -110,7 +107,7 @@ this machine needs (`ansible/group_vars/all.yml`), never upgrades, and never
 restarts sway. NVIDIA machines need `contrib non-free non-free-firmware` in
 the apt sources. Third-party apt sources (1Password, LibreWolf) are added only
 when a selected package needs them; packages with no apt source (yazi, zoom,
-ulauncher, ollama) are listed by `--plan` under `install_by_hand`. Sway and
+ollama) are listed by `--plan` under `install_by_hand`. Sway and
 keyd setup only run on desktops.
 
 ## Glimmer approval policy tests
@@ -138,144 +135,40 @@ The package list is `/etc/sway-session-guard/packages`
 (source: `ansible/roles/session_guard/files/packages`).
 
 
-## dependencies
-
-### tpm
-
-`mkdir -p ~/.tmux/plugins`
-`git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`
-
-### tmux
-
-If catppuccin isn't loaded, install the plugins with `Ctrl+a` then `I`.
-
-https://tmuxcheatsheet.com/
-
-### go
-
-https://go.dev/doc/install
-
-### chezmoi
-
-https://www.chezmoi.io/
-
-https://github.com/twpayne/chezmoi
-
-### zim
-
-https://zimfw.sh/
-
-
-### fzf
-
-### sesh
-
-You have to go to download a release on github or otherwise aquire it. Download, decompress, link in a ~/.local/.bin directory
-
-https://github.com/joshmedeski/sesh
-
-Inside zsh: `Alt+s`. Inside tmux: `Ctrl+a T`.
-
-inside tmux: CTRL+b T
-
-### sway
-
-
-# Can be used to verify 
-systemctl --user show-environment | grep -E 'WAYLAND_DISPLAY|XDG_RUNTIME_DIR|SWAYSOCK'
-journalctl --user -u sway-session.target -b
-journalctl --user -u swayidle.service -b
-
-systemctl --user disable --now swayidle.service || true
-pkill -x swayidle || true
-systemctl --user enable --now swayidle.service
-journalctl --user -u swayidle.service -b -n 50
-ps aux | grep '[s]wayidle'
-
-
-
-
-
-
-Used to load sway as a user service, but if it ever crashed, I would be thrown back to a tty and would have to manually restart sway.
-I wanted sway to just load automatically as it is primarily what I use. This meant that I had to turn the sway.service into a system level
-service so that it could properly re-attach to the right tty. 
-
-ansible installed system level sway-tty1.service
-  -> runs sway-service executable
-    -> starts sway-session.target
-      -> waybar.service
-      -> swayidle.service
-         -> ~/.local/bin/sway-start-swayidle.sh
-
-
-# #
-# 1) Produce group_vars/all.yml with your current manual packages
-mkdir -p group_vars
-apt-mark showmanual \
-  | sort -u \
-  | awk 'BEGIN{print "apt_packages:"} {print "  - " $0}' \
-  > group_vars/all.yml
-
-
-
-
-
-### swayidle & swaylock
-
-systemctl --user daemon-reload
-systemctl --user enable --now swayidle.service
-
-
-### Patched Nerd Fonts
-
-Unzip .zip folder into ~/.local/share/fonts/
-
-fc-list
-
-https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.zip
-
-https://www.nerdfonts.com/font-downloads
-
-https://github.com/ryanoasis/nerd-fonts
-
-
-### Prompt
-
-starship (https://starship.rs), configured in `dot_config/starship.toml`.
-
-
-### Audio stuff
-
-#### Search for sink
-
-`pactl list | less`
-
-or
-
-`pactl list | grep game`
-
-#### Set sink id
-
-pactl set-default-sink 56
-
-#### Set volume
-
-pactl set-sink-volume 56 100%
-
-
-#### GPU Passthrough notes
-
-0e:00.0 VGA compatible controller [0300]: Advanced Micro Devices, Inc. [AMD/ATI] Navi 33 [Radeon RX 7600/7600 XT/7600M XT/7600S/7700S / PRO W7600] [1002:7480] (rev cf)
-
-
-
-0f:00.0 VGA compatible controller [0300]: NVIDIA Corporation AD104 [GeForce RTX 4070 Ti] [10de:2782] (rev a1)
-
-0f:00.1 Audio device [0403]: NVIDIA Corporation AD104 High Definition Audio Controller [10de:22bc] (rev a1)
-
-Put these ids in
-/etc/modprobe.d/vfio.conf
-
-
-
+## Installed by hand
+
+Ansible installs everything it can from apt; `ansible/run.sh --plan` lists
+what it can't under `install_by_hand`. These come from their own projects:
+
+- **tpm** (tmux plugins):
+  `git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`, then
+  `Ctrl+a I` inside tmux to install the plugins (catppuccin, resurrect, ...).
+- **zim** (zsh framework): https://zimfw.sh/
+- **sesh** (tmux session picker): download a release from
+  https://github.com/joshmedeski/sesh and put the binary in `~/.local/bin`.
+  Inside zsh: `Alt+s`. Inside tmux: `Ctrl+a T`.
+- **JetBrainsMono Nerd Font**: unzip
+  https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/JetBrainsMono.zip
+  into `~/.local/share/fonts/` (check with `fc-list | grep -i nerd`).
+- **go**: https://go.dev/doc/install
+
+## Sway session
+
+Sway's config runs `~/.local/bin/sway-session-services`, which publishes the
+session environment to systemd, starts `sway-session.target` (waybar, swayidle,
+kanshi, mako, discord, 1password, steam, ...), and stops it again when sway
+exits. If the bar or tray is missing after a login:
+
+    systemctl --user status sway-session.target
+    systemctl --user list-units --state=failed
+    systemctl --user show-environment | grep -E 'WAYLAND_DISPLAY|SWAYSOCK'
+    journalctl --user -b -u sway-session.target -u waybar
+
+## Notes
+
+Audio: `pactl list short sinks` lists outputs; `pactl set-default-sink <id>`
+and `pactl set-sink-volume <id> 100%` change them (or use pwvucontrol from the
+waybar volume icon).
+
+GPU passthrough (`vmHost`): find the card's vendor:device IDs with
+`lspci -nn` and list them in `/etc/modprobe.d/vfio.conf`.
