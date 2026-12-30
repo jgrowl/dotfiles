@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Recent notifications in wofi, newest first: ones still waiting (for example
+# hidden by do-not-disturb, marked •) and then mako's history of dismissed and
+# expired ones (max-history in ~/.config/mako/config). The chosen entry's
+# summary and body are copied to the clipboard.
+set -uo pipefail
+
+# One line per notification for the menu; the full text goes in a parallel list.
+json="$({ makoctl list -j; makoctl history -j; } | jq -s 'add // []')" || exit 1
+mapfile -t labels < <(jq -r --argjson n "$(makoctl list -j | jq length)" '
+    to_entries[] | .key as $i | .value |
+    [(if $i < $n then "• " else "" end) + (.app_name // "?"),
+     .summary, (.body | gsub("\\s+"; " "))]
+    | map(select(. != null and . != "")) | join(" — ") | .[0:160]' <<<"$json")
+((${#labels[@]})) || { notify-send -t 2000 "No recent notifications"; exit 0; }
+
+choice="$(printf '%s\n' "${labels[@]}" |
+    wofi --dmenu --prompt notifications --insensitive --cache-file /dev/null \
+        -D dmenu-print_line_num=true)" || exit 0
+[[ $choice =~ ^[0-9]+$ ]] || exit 0
+
+jq -j --argjson i "$choice" '.[$i] | [.summary, .body] | map(select(. != null and . != "")) | join("\n")' <<<"$json" | wl-copy

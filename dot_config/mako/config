@@ -11,6 +11,7 @@ border-size=2
 border-radius=10
 max-icon-size=48
 max-visible=5
+max-history=50
 default-timeout=6000
 
 include=~/.config/mako/theme.conf

@@ -18,9 +18,9 @@ case "${1:-toggle}" in
         ;;
     waybar)
         if dnd_on; then
-            printf '{"text": "\U000F009B", "tooltip": "Do not disturb: on (click to turn off)", "class": "on"}\n'
+            printf '{"text": "\U000F009B", "tooltip": "Do not disturb: on (click to turn off, right click for recent)", "class": "on"}\n'
         else
-            printf '{"text": "\U000F009A", "tooltip": "Notifications on (click for do not disturb)", "class": "off"}\n'
+            printf '{"text": "\U000F009A", "tooltip": "Notifications on (click for do not disturb, right click for recent)", "class": "off"}\n'
         fi
         ;;
     *)

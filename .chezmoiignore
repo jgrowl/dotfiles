@@ -37,6 +37,7 @@ ansible/**
 .config/systemd/user/waybar.service
 .local/bin/clipboard-pick
 .local/bin/notify-dnd
+.local/bin/notify-history
 .local/bin/power-menu
 .local/bin/sway-session-services
 .local/bin/dropdown-terminal
