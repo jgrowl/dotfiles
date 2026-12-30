@@ -8,6 +8,7 @@
 set -eu
 
 outputs_json="$(swaymsg -t get_outputs -r)"
+focused="$(swaymsg -t get_workspaces -r | jq -r '.[] | select(.focused) | .name')"
 
 assign() {
     local workspace="$1" serial="$2" label="$3" output
@@ -21,11 +22,15 @@ assign() {
 {{- $monitors := dig "monitors" dict . }}
 {{- range $entry := list
       (list "1" "bottom" "bottom center")
-      (list "2" "right" "right portrait")
-      (list "3" "left" "left portrait")
-      (list "4" "topRight" "top right") }}
+      (list "2" "left" "left portrait")
+      (list "3" "right" "right portrait")
+      (list "4" "middle" "middle center")
+      (list "5" "top" "top center") }}
 {{-   $id := get $monitors (index $entry 1) }}
 {{-   if $id }}
 assign {{ index $entry 0 }} {{ splitList " " $id | last | quote }} {{ index $entry 2 | quote }}
 {{-   end }}
 {{- end }}
+
+# Moving workspaces focuses each one; return to where the user was.
+[ -n "$focused" ] && swaymsg -q workspace "$focused"

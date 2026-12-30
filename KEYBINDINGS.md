@@ -49,6 +49,7 @@ In Neovim, `<Space>sk` searches every live keymap, and pausing after
 | `Super+Shift+v` | Clipboard history picker (images show thumbnails) |
 | `Super+n` | Dismiss the newest notification |
 | `Super+Shift+n` | Bring back the last dismissed notification |
+| `Super+Ctrl+n` | Recent notifications in wofi; the chosen one is copied to the clipboard |
 | `Super+Shift+d` | Toggle do-not-disturb (notifications wait until it's off) |
 
 ### Media keys
@@ -88,6 +89,10 @@ These also work while the screen is locked.
 | `Super+1` … `Super+9`, `Super+0` | Go to workspace 1–9, 10 |
 | `Super+Shift+1` … `Super+Shift+0` | Move the window to workspace 1–10 |
 
+On the home monitor layout, workspaces 1–5 are fixed to monitors: 1 bottom
+center, 2 left, 3 right, 4 middle center, 5 top. Discord and the Steam client
+open on the middle center monitor when it is connected; Steam games on the bottom one.
+
 ### Resize mode
 
 `Super+r` enters resize mode; `Enter` or `Escape` leaves it.
@@ -105,7 +110,7 @@ These also work while the screen is locked.
 | --- | --- |
 | Power icon | Session menu (lock, log out, suspend, reboot, shut down) |
 | Coffee cup | Keep the screen awake (no idle lock) until clicked again |
-| Bell | Toggle do-not-disturb |
+| Bell | Toggle do-not-disturb; right click: recent notifications |
 | Sun/moon icon | Toggle the dark/light theme |
 | Monitor icon | Open/close wdisplays |
 | Volume, left click | Open/close the volume mixer (pwvucontrol) |
@@ -225,6 +230,9 @@ The leader is `Space`.
 | `gcc` / `gc` | Toggle comment (line / motion or selection) |
 | `gx` | Open the path or URL under the cursor |
 | `[Space` / `]Space` | Add a blank line above / below |
+| `[s` / `]s` | Previous / next misspelling (spell check is on in Markdown, commit messages and text) |
+| `z=` / `zg` | Suggest spellings / add the word to the dictionary |
+| `Space tm` | Toggle Markdown rendering (Markdown files) |
 
 ### Search (Telescope)
 

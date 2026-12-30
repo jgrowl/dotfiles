@@ -91,9 +91,11 @@ input * {
     # Clipboard history (cliphist.service records it)
     bindsym $mod+Shift+v exec ~/.local/bin/clipboard-pick
 
-    # Notifications (mako): dismiss the newest, bring the last one back
+    # Notifications (mako): dismiss the newest, bring the last one back, pick
+    # from recent ones
     bindsym $mod+n exec makoctl dismiss
     bindsym $mod+Shift+n exec makoctl restore
+    bindsym $mod+Ctrl+n exec ~/.local/bin/notify-history
     # Do not disturb (also on the waybar bell)
     bindsym $mod+Shift+d exec ~/.local/bin/notify-dnd
 
@@ -322,8 +324,25 @@ for_window [app_id="looking-glass-client"] idle_inhibit fullscreen
 # for_window [app_id="looking-glass-client"] idle_inhibit always
 
 {{- if hasKey . "monitors" }}
-# Steam games open on the bottom-center monitor (identifier from local chezmoi data).
-assign [class="^steam_app_[0-9]+$"] output {{ .monitors.bottom | quote }}
+{{- $m := .monitors }}
+# Monitor identifiers come from local chezmoi data (data.monitors).
+# Fixed workspace per monitor: new workspaces open on their monitor, and sway
+# moves them back when the monitor reconnects. sway-assign.sh moves workspaces
+# that already exist when the config loads.
+{{- range $entry := list (list "1" "bottom") (list "2" "left") (list "3" "right") (list "4" "middle") (list "5" "top") }}
+{{-   with get $m (index $entry 1) }}
+workspace {{ index $entry 0 }} output {{ . | quote }}
+{{-   end }}
+{{- end }}
+# Steam games open on the bottom-center monitor.
+assign [class="^steam_app_[0-9]+$"] output {{ $m.bottom | quote }}
+{{- with $m.middle }}
+# Discord and the Steam client open on the middle-center monitor (the top one
+# is kept for the browser); if it isn't connected, sway skips the rule and they
+# open on the focused workspace.
+assign [app_id="^com\.discordapp\.Discord$"] output {{ . | quote }}
+assign [class="^steam$"] output {{ . | quote }}
+{{- end }}
 {{- end }}
 
 
