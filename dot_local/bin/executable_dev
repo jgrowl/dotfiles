@@ -1,0 +1,23 @@
+#!/usr/bin/python3 -IS
+"""dev: open a project in its rootless Podman development container.
+
+Trusted host-side launcher. It loads its code only from
+~/.local/lib/dev-podman (resolved from the passwd entry, not $HOME) and its
+policy only from ~/.config/dev-podman. Neither is mounted into containers.
+See ~/.config/dev-podman/README.md.
+"""
+
+import os
+import pwd
+import sys
+
+sys.dont_write_bytecode = True
+lib = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".local", "lib", "dev-podman")
+sys.path.insert(0, lib)
+
+if os.getuid() == 0:
+    sys.exit("dev: refusing to run as root (rootless Podman only)")
+
+from devpod.cli import main  # noqa: E402
+
+sys.exit(main())

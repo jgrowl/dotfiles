@@ -1,0 +1,50 @@
+# dev-podman policy. Read only by the trusted host launcher (~/.local/bin/dev);
+# never mounted into a container. Machine-specific values live beside it in
+# files chezmoi does not manage:
+#   drives.toml               recorded identities of /mnt/code and /mnt/data
+#                             (`dev setup-drives` writes it)
+#   network/allow.local.txt   extra approved origins (`dev net allow`)
+#   registry/                 registered projects
+
+[storage]
+# Independent checkouts: <workspace_root>/<path below a source root>.
+workspace_root = "/mnt/code/workspaces"
+# Disposable build outputs: <build_root>/<project-id>/.
+build_root = "/mnt/code/build"
+# Host directories whose projects map by relative path. Others map to
+# <workspace_root>/_other/<project-id>.
+source_roots = ["~/Code"]
+# Path prefixes (relative to a project) whose nested repositories are bulk
+# data rather than source; they are reported and left out.
+exclude_prefixes = ["datasets", "data", "node_modules"]
+# Ignored files kept anyway because they determine builds (sub-workspace
+# lockfiles that a repository's .gitignore leaves out).
+keep_ignored_names = ["Cargo.lock"]
+# Untracked files above this size are left out of seeding and checkpoints
+# (reported).
+max_untracked_file_mib = 50
+# Upper bound for one export stream from the isolated helper.
+max_export_gib = 64
+# Minimum free space required on the backup filesystem.
+min_backup_free_gib = 20
+
+[container]
+image = "localhost/devpod:latest"
+proxy_image = "localhost/devpod-proxy:latest"
+# Size of the in-memory /tmp of each development container.
+tmp_size = "4g"
+pids_limit = 8192
+# Stop the project's container when its last attached session exits.
+stop_when_idle = true
+
+[network]
+# "proxy": internal network plus allowlisting egress proxy.
+# "offline": no network at all (always available with `dev --offline`).
+mode = "proxy"
+# Name of the shared egress proxy container (the test suites use their own).
+proxy_name = "devpod-proxy"
+internal_network = "devpod-int"
+egress_network = "devpod-egress"
+subnet = "10.213.77.0/24"
+proxy_ip = "10.213.77.2"
+proxy_port = 3128

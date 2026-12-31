@@ -5,6 +5,8 @@ PICTURES_STRUCTURE.md
 KEYBINDINGS.md
 scripts
 ansible/**
+docs
+claude-rootless-podman-setup.md
 
 {{- /* Machine facts come from .chezmoi.toml.tmpl (detected hw + feature flags). */}}
 

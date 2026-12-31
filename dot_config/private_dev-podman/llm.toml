@@ -1,0 +1,38 @@
+# LLM credentials for `dev --llm[=NAME,...]`. Read only by the trusted host
+# launcher; never mounted into a container.
+#
+# Values here are 1Password references, resolved on the host with one
+# `op inject` call per session (the 1Password prompt appears in your
+# terminal). They mirror ~/.local/bin/run-with-llm-keys, which stays the
+# host workflow. The resolved values go only to the requested Neovim
+# session, over an inherited pipe; see README.md, "LLM credentials".
+#
+# Machine-specific additions (local model relays, key files, the default
+# selection) belong in llm.local.toml, which chezmoi does not manage.
+
+resolver = "/usr/bin/op"
+
+[provider.openai]
+description = "CodeCompanion openai_responses (default chat, inline and cmd adapter)"
+env = "OPENAI_API_KEY"
+op = "op://Private/ChatGPT/avante"
+
+[provider.gemini]
+description = "CodeCompanion gemini (HTTP) and gemini_cli (ACP, gemini-api-key auth)"
+env = "GEMINI_API_KEY"
+op = "op://Private/Gemini/api_key"
+
+[provider.claude]
+description = "Claude Code subscription token: CodeCompanion claude_code (ACP) and <leader>mC"
+env = "CLAUDE_CODE_OAUTH_TOKEN"
+op = "op://Private/Claude/api_key"
+
+# CodeCompanion's built-in `anthropic` HTTP adapter (API billing). Not used by
+# the current Neovim configuration. If enabled, the key is served only to
+# CodeCompanion's own lookups and stripped from Claude Code processes, so
+# Claude Code keeps using the subscription.
+#
+# [provider.anthropic]
+# description = "CodeCompanion anthropic HTTP adapter (API key)"
+# env = "ANTHROPIC_API_KEY"
+# op = "op://Private/Anthropic/api_key"
