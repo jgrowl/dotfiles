@@ -1,0 +1,1351 @@
+#!/usr/bin/python3 -I
+"""Isolated helper for the dev-podman launcher.
+
+Runs inside a short-lived container with no network, no capabilities, a
+read-only image and only the mounts one operation needs. It performs every
+Git and file operation on source trees, so the host never runs Git against a
+tree a sandbox can modify. Everything it emits is treated as untrusted by the
+host, which validates names, sizes, hashes and paths before storing anything.
+
+Commands:
+  export       Inventory a tree (an original checkout or a workspace) and write
+               a frame stream to stdout: file blobs, staged Git blobs, bundles,
+               optional patches, and manifest.json last.
+  materialize  Build a tree from a checkpoint in /backup (read-only) into a
+               private staging directory, then publish it with
+               rename(RENAME_NOREPLACE). Used for seeding and restoring.
+  probe        Describe a path under a root without following symlinks.
+  mkdirs       Create a directory path under a root without following symlinks.
+  publish      Move a verified staging tree to its final name (no overwrite).
+  remove       Remove a tree under a root without following symlinks.
+  retire       Rename a directory to or from a sibling `.devpod-retired-*`
+               name (no overwrite), so a replaced checkout stays intact until
+               its successor is verified (reinit).
+  unique       For repositories in a workspace and an original, list the
+               workspace's commits whose changes the original lacks
+               (reachability, then patch-id and tree equivalence).
+"""
+
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import sys
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover
+    tomllib = None
+
+FORMAT = 1
+CHUNK = 1 << 20
+
+# Untracked files never exported: credentials and key material by name.
+SECRET_NAME_RE = re.compile(
+    r"^(\.env(\..*)?|.*\.(pem|key|p12|pfx|kdbx|keystore|jks)|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?"
+    r"|\.netrc|\.git-credentials|\.npmrc|\.pypirc|credentials(\.json|\.toml)?|.*\.credentials\.json)$"
+)
+SECRET_ALLOW_RE = re.compile(r"^\.env\.(example|sample|template|dist)$")
+PRUNE_DIR_NAMES = {"node_modules", "__pycache__", ".venv", ".mypy_cache", ".pytest_cache", ".cache"}
+REF_RE = re.compile(r"^refs/[\x21-\x7e]+$")
+OID_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+STAGING_RE = re.compile(r"\.devpod-staging-[0-9a-f]{12,32}")
+RETIRED_RE = re.compile(r"\.devpod-retired-[0-9A-Za-z._-]{1,80}-[0-9]{8}T[0-9]{6}-[0-9a-f]{6}")
+
+
+class HelperError(Exception):
+    pass
+
+
+def log(msg):
+    sys.stderr.write(f"devpod-helper: {msg}\n")
+    sys.stderr.flush()
+
+
+# ---------------------------------------------------------------------------
+# Path safety
+# ---------------------------------------------------------------------------
+
+def check_rel(rel, allow_empty=False):
+    """Validate a relative path: no absolute, '..', '.', empty or NUL parts."""
+    if rel in ("", "."):
+        if allow_empty:
+            return []
+        raise HelperError("empty path")
+    if "\x00" in rel or rel.startswith("/"):
+        raise HelperError(f"unsafe path: {rel!r}")
+    parts = rel.split("/")
+    for p in parts:
+        if p in ("", ".", ".."):
+            raise HelperError(f"unsafe path: {rel!r}")
+    return parts
+
+
+def open_dir_nofollow(root_fd, parts, create=False, mode=0o755):
+    """Open root/parts... as a directory fd without following any symlink."""
+    fd = os.dup(root_fd)
+    try:
+        for p in parts:
+            try:
+                nfd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(p, mode, dir_fd=fd)
+                nfd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            except OSError as e:
+                raise HelperError(f"not a plain directory: {'/'.join(parts)} ({e.strerror})") from e
+            os.close(fd)
+            fd = nfd
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def open_root(path):
+    """Open an absolute root path (a container mount point) as a dir fd."""
+    return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+
+
+_libc = ctypes.CDLL(None, use_errno=True)
+RENAME_NOREPLACE = 1
+AT_FDCWD = -100
+
+
+def rename_noreplace(src_dir_fd, src, dst_dir_fd, dst):
+    fn = _libc.renameat2
+    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    r = fn(src_dir_fd, os.fsencode(src), dst_dir_fd, os.fsencode(dst), RENAME_NOREPLACE)
+    if r != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), dst)
+
+
+# ---------------------------------------------------------------------------
+# Git
+# ---------------------------------------------------------------------------
+
+GIT_ENV = {
+    "PATH": "/usr/bin:/bin",
+    "HOME": "/tmp",
+    "LANG": "C.UTF-8",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_OPTIONAL_LOCKS": "0",
+    "GIT_PAGER": "cat",
+    "GIT_ATTR_NOSYSTEM": "1",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+}
+GIT_SAFE = [
+    "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=/dev/null",
+    "-c", "core.untrackedCache=false",
+    "-c", "protocol.allow=never",
+    "-c", "safe.directory=*",
+    "-c", "diff.external=",
+    "-c", "core.pager=cat",
+]
+
+
+def git(args, cwd, input=None, check=True, env_extra=None, binary=False):
+    env = dict(GIT_ENV)
+    if env_extra:
+        env.update(env_extra)
+    p = subprocess.run(
+        ["/usr/bin/git", *GIT_SAFE, *args], cwd=cwd, input=input, env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    if check and p.returncode != 0:
+        raise HelperError(f"git {args[0]} failed in {cwd}: {p.stderr.decode(errors='replace').strip()[:500]}")
+    return p.stdout if binary else p.stdout.decode("utf-8", "surrogateescape")
+
+
+def git_ok(args, cwd):
+    env = dict(GIT_ENV)
+    p = subprocess.run(["/usr/bin/git", *GIT_SAFE, *args], cwd=cwd, env=env,
+                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return p.returncode == 0, p.stdout.decode("utf-8", "surrogateescape")
+
+
+def git_blob_oid(data, fmt):
+    h = hashlib.sha1() if fmt == "sha1" else hashlib.sha256()
+    h.update(b"blob %d\x00" % len(data))
+    h.update(data)
+    return h.hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Export
+# ---------------------------------------------------------------------------
+
+class FrameOut:
+    """Length-prefixed frame stream on stdout.
+
+    stream := frame* END
+    frame  := u32 name_len, name (UTF-8), chunk*, u32 0
+    chunk  := u32 len (>0), bytes
+    END    := u32 0 (a frame with an empty name)
+    Sizes need not be known in advance, so Git can write straight into it.
+    """
+
+    def __init__(self, fileobj):
+        self.f = fileobj
+
+    def _u32(self, n):
+        self.f.write(n.to_bytes(4, "big"))
+
+    def begin(self, name):
+        b = name.encode()
+        if not b or len(b) > 255:
+            raise HelperError("bad frame name")
+        self._u32(len(b))
+        self.f.write(b)
+
+    def chunk(self, data):
+        for i in range(0, len(data), CHUNK):
+            part = data[i:i + CHUNK]
+            self._u32(len(part))
+            self.f.write(part)
+
+    def end(self):
+        self._u32(0)
+
+    def add_bytes(self, name, data):
+        self.begin(name)
+        if data:
+            self.chunk(data)
+        self.end()
+
+    def add_fd(self, name, fd):
+        self.begin(name)
+        os.lseek(fd, 0, 0)
+        while True:
+            b = os.read(fd, CHUNK)
+            if not b:
+                break
+            self.chunk(b)
+        self.end()
+
+    def add_process(self, name, argv, cwd):
+        """Stream a process's stdout as one frame; returns (rc, stderr, sent)."""
+        env = dict(GIT_ENV)
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        started = False
+        while True:
+            b = p.stdout.read(CHUNK)
+            if not b:
+                break
+            if not started:
+                self.begin(name)
+                started = True
+            self.chunk(b)
+        err = p.stderr.read()
+        rc = p.wait()
+        if started:
+            if rc != 0:
+                raise HelperError(f"{name}: process failed mid-stream: {err.decode(errors='replace')[:300]}")
+            self.end()
+        return rc, err, started
+
+    def close(self):
+        self._u32(0)
+        self.f.flush()
+
+
+def is_secret_name(name):
+    return bool(SECRET_NAME_RE.match(name)) and not SECRET_ALLOW_RE.match(name)
+
+
+def resolve_gitdir(repo_abs, src_root):
+    """Return the Git directory for a repo root, or (None, reason)."""
+    dotgit = os.path.join(repo_abs, ".git")
+    st = os.lstat(dotgit)
+    if stat.S_ISDIR(st.st_mode):
+        return dotgit, None
+    if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
+        return None, "unsupported .git entry"
+    with open(dotgit, "rb") as f:
+        text = f.read().decode("utf-8", "replace").strip()
+    if not text.startswith("gitdir: "):
+        return None, "malformed .git file"
+    target = text[len("gitdir: "):].strip()
+    target_abs = os.path.realpath(os.path.join(repo_abs, target))
+    root_real = os.path.realpath(src_root)
+    if not (target_abs == root_real or target_abs.startswith(root_real + "/")):
+        return None, "Git metadata outside the project (linked worktree or external gitdir)"
+    if not os.path.isdir(target_abs):
+        return None, "gitdir pointer target missing"
+    common = os.path.join(target_abs, "commondir")
+    if os.path.exists(common):
+        return None, "linked worktree (shares Git metadata with another checkout)"
+    return target_abs, None
+
+
+def repo_state_problems(gitdir):
+    problems = []
+    for name, what in (("MERGE_HEAD", "merge in progress"), ("CHERRY_PICK_HEAD", "cherry-pick in progress"),
+                       ("REVERT_HEAD", "revert in progress"), ("BISECT_LOG", "bisect in progress"),
+                       ("rebase-merge", "rebase in progress"), ("rebase-apply", "rebase or am in progress"),
+                       ("shallow", "shallow clone (history incomplete)")):
+        if os.path.exists(os.path.join(gitdir, name)):
+            problems.append(what)
+    if os.path.exists(os.path.join(gitdir, "info", "sparse-checkout")):
+        problems.append("sparse checkout")
+    return problems
+
+
+def walk_for_repos_and_links(base_abs, rel_prefix, max_depth, drives, collect_links=True):
+    """Shallow, non-following walk of an ignored or untracked directory.
+
+    Returns (repos, links, real_entries): nested repository roots, symlinks
+    (path, target), and top-level real entries (for reporting).
+    """
+    repos, links, real = [], [], []
+
+    def walk(abs_dir, rel_dir, depth):
+        try:
+            entries = sorted(os.scandir(abs_dir), key=lambda e: e.name)
+        except OSError:
+            return
+        names = {e.name for e in entries}
+        if ".git" in names and rel_dir != rel_prefix.rstrip("/"):
+            repos.append(rel_dir)
+            return
+        if "CACHEDIR.TAG" in names:
+            return
+        for e in entries:
+            rel = f"{rel_dir}/{e.name}" if rel_dir else e.name
+            try:
+                if e.is_symlink():
+                    if collect_links:
+                        links.append((rel, os.readlink(e.path)))
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    if e.name in PRUNE_DIR_NAMES:
+                        continue
+                    if depth < max_depth:
+                        walk(e.path, rel, depth + 1)
+                    elif os.path.exists(os.path.join(e.path, ".git")):
+                        repos.append(rel)
+            except OSError:
+                continue
+
+    walk(base_abs, rel_prefix.rstrip("/"), 0)
+    return repos, links, real
+
+
+class Exporter:
+    def __init__(self, src_root, opts, out):
+        self.src = src_root
+        self.opts = opts
+        self.out = out
+        self.prev = opts.get("prev", {})  # repo -> {path: [key, sha]}
+        self.prereq = opts.get("prereq", {})  # repo -> [oid,...]
+        self.full_bundles = bool(opts.get("full_bundles"))
+        self.patch_base = opts.get("patch_base", {})  # repo -> oid
+        self.max_untracked = int(opts.get("max_untracked_bytes", 50 << 20))
+        self.inventory = bool(opts.get("inventory"))
+        self.drives = opts.get("drives", ["/mnt/code", "/mnt/data"])
+        self.link_depth = int(opts.get("link_depth", 3))
+        self.exclude_prefixes = [p.rstrip("/") for p in opts.get("exclude_prefixes", []) if p.strip("/")]
+        self.keep_ignored = set(opts.get("keep_ignored_names", ["Cargo.lock"]))
+        self.dir_cache = {}
+        self.sent = set()
+        self.manifest = {"format": FORMAT, "repos": [], "extra_links": [], "excluded": [],
+                         "warnings": [], "missing_deps": [], "nested_mounts": []}
+        self.repo_index = 0
+
+    def warn(self, msg):
+        self.manifest["warnings"].append(msg)
+
+    def exclude(self, path, reason):
+        self.manifest["excluded"].append([path, reason])
+
+    def send_blob_fd(self, fd, size):
+        h = hashlib.sha256()
+        os.lseek(fd, 0, 0)
+        while True:
+            b = os.read(fd, CHUNK)
+            if not b:
+                break
+            h.update(b)
+        sha = h.hexdigest()
+        if sha not in self.sent:
+            self.out.add_fd(f"blob/{sha}", fd)
+            self.sent.add(sha)
+        return sha
+
+    def run(self):
+        st = os.lstat(self.src)
+        if not stat.S_ISDIR(st.st_mode):
+            raise HelperError("source is not a directory")
+        kind = "git" if os.path.lexists(os.path.join(self.src, ".git")) else "plain"
+        if self.opts.get("plain"):
+            kind = "plain"
+        queue = [("", kind)]
+        done = set()
+        while queue:
+            rel, kind = queue.pop(0)
+            if rel in done:
+                continue
+            done.add(rel)
+            if rel and any(rel == p or rel.startswith(p + "/") for p in self.exclude_prefixes):
+                self.exclude(rel + "/", "nested repository under an excluded path (bulk data)")
+                continue
+            if kind == "git":
+                children = self.export_git_repo(rel)
+            else:
+                children = self.export_plain(rel)
+            for c in children:
+                queue.append((c, "git"))
+        self.manifest["repos"].sort(key=lambda r: (r["path"].count("/") if r["path"] else -1, r["path"]))
+        self.out.add_bytes("manifest.json", json.dumps(self.manifest, sort_keys=True).encode())
+
+    # -- helpers -----------------------------------------------------------
+
+    def abs(self, rel):
+        return os.path.join(self.src, rel) if rel else self.src
+
+    def dir_is_plain(self, repo_rel, path):
+        """True when no directory component of path (inside the repo) is a symlink."""
+        d = os.path.dirname(path)
+        if not d:
+            return True
+        key = (repo_rel, d)
+        cached = self.dir_cache.get(key)
+        if cached is not None:
+            return cached
+        base = self.abs(repo_rel)
+        ok = os.path.realpath(os.path.join(base, d)) == os.path.join(os.path.realpath(base), d)
+        self.dir_cache[key] = ok
+        return ok
+
+    def file_entry(self, repo_rel, path, prev):
+        """Return a files[] entry for a working-tree path, or None if absent."""
+        full = os.path.join(self.abs(repo_rel), path)
+        if not self.dir_is_plain(repo_rel, path):
+            self.exclude(f"{repo_rel}/{path}" if repo_rel else path, "parent directory is a symlink")
+            return None
+        try:
+            st = os.lstat(full)
+        except FileNotFoundError:
+            return None
+        if stat.S_ISLNK(st.st_mode):
+            return [path, "l", os.readlink(full)]
+        if stat.S_ISREG(st.st_mode):
+            mode = 0o755 if st.st_mode & 0o111 else 0o644
+            key = f"{st.st_ino}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}"
+            old = prev.get(path)
+            if old and old[0] == key:
+                return [path, "f", mode, old[1], st.st_size, key]
+            fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                st2 = os.fstat(fd)
+                if not stat.S_ISREG(st2.st_mode):
+                    return None
+                sha = self.send_blob_fd(fd, st2.st_size)
+                return [path, "f", mode, sha, st2.st_size, key]
+            finally:
+                os.close(fd)
+        if stat.S_ISDIR(st.st_mode):
+            return "dir"
+        return "special"
+
+    def check_secret_or_size(self, display, path_abs):
+        name = os.path.basename(display)
+        if is_secret_name(name):
+            self.exclude(display, "credential-like file name")
+            return False
+        try:
+            st = os.lstat(path_abs)
+        except OSError:
+            return False
+        if stat.S_ISSOCK(st.st_mode) or stat.S_ISFIFO(st.st_mode) or stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
+            self.exclude(display, "socket, fifo or device")
+            return False
+        if stat.S_ISREG(st.st_mode) and st.st_size > self.max_untracked:
+            self.exclude(display, f"untracked file larger than {self.max_untracked >> 20} MiB")
+            return False
+        return True
+
+    def drive_link(self, link_rel_project, target):
+        """Classify an ignored symlink: keep (into a drive), remap (target), or report."""
+        base = os.path.basename(link_rel_project)
+        if base == "target":
+            return "remap"
+        if target.startswith("/"):
+            for d in self.drives:
+                if target == d or target.startswith(d + "/"):
+                    return "keep"
+            return "outside"
+        return "relative"
+
+    def scan_ignored(self, repo_rel, cwd):
+        """Collect preserved symlinks, kept files and nested repos inside ignored paths.
+
+        Returns (nested repository paths, repo-relative ignored files to keep).
+        """
+        out = git(["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory", "--no-empty-directory"], cwd)
+        nested = []
+        keep = []
+        for entry in filter(None, out.split("\x00")):
+            p = entry.rstrip("/")
+            proj_rel = f"{repo_rel}/{p}" if repo_rel else p
+            full = os.path.join(cwd, p)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode):
+                self.classify_link(proj_rel, os.readlink(full))
+            elif stat.S_ISDIR(st.st_mode):
+                if os.path.lexists(os.path.join(full, ".git")):
+                    nested.append(proj_rel)
+                    continue
+                if os.path.exists(os.path.join(full, "CACHEDIR.TAG")):
+                    self.exclude(proj_rel + "/", "build output (CACHEDIR.TAG)")
+                    continue
+                if os.path.basename(p) in PRUNE_DIR_NAMES or os.path.basename(p) == "target":
+                    self.exclude(proj_rel + "/", "cache or build output")
+                    continue
+                repos, links, _ = walk_for_repos_and_links(full, proj_rel, self.link_depth, self.drives)
+                for r in repos:
+                    nested.append(r)
+                for lrel, tgt in links:
+                    self.classify_link(lrel, tgt)
+                self.exclude(proj_rel + "/", "ignored directory (contents not exported; symlinks into the drives kept)")
+                if links:
+                    # A data directory mixing links and real entries: name the
+                    # real ones, which stay on the host only.
+                    try:
+                        children = sorted(os.scandir(full), key=lambda e: e.name)
+                    except OSError:
+                        children = []
+                    for ch in children:
+                        if not ch.is_symlink() and ch.name != ".git":
+                            kind = "directory" if ch.is_dir(follow_symlinks=False) else "file"
+                            self.exclude(f"{proj_rel}/{ch.name}", f"host-only data {kind} in an ignored directory "
+                                         "(not copied; not visible in the container)")
+            elif stat.S_ISREG(st.st_mode) and os.path.basename(p) in self.keep_ignored:
+                if self.check_secret_or_size(proj_rel, full):
+                    keep.append(p)
+            else:
+                self.exclude(proj_rel, "ignored file")
+        return nested, keep
+
+    def classify_link(self, proj_rel, target):
+        kind = self.drive_link(proj_rel, target)
+        if kind == "keep":
+            self.manifest["extra_links"].append([proj_rel, target, "keep"])
+        elif kind == "remap":
+            self.manifest["extra_links"].append([proj_rel, target, "remap"])
+        elif kind == "relative":
+            resolved = os.path.normpath(os.path.join(os.path.dirname(proj_rel), target))
+            if resolved.startswith("../") or resolved == ".." or resolved.startswith("/"):
+                self.exclude(proj_rel, f"ignored symlink pointing outside the project ({target})")
+            else:
+                self.manifest["extra_links"].append([proj_rel, target, "relative"])
+        else:
+            self.exclude(proj_rel, f"ignored symlink to a path outside the drives ({target})")
+
+    def check_path_deps(self, repo_rel, cwd, files):
+        if not self.inventory or tomllib is None:
+            return
+        root_real = os.path.realpath(self.src)
+        for f in files:
+            if not (f == "Cargo.toml" or f.endswith("/Cargo.toml")):
+                continue
+            full = os.path.join(cwd, f)
+            try:
+                with open(full, "rb") as fh:
+                    data = tomllib.load(fh)
+            except (OSError, ValueError):
+                continue
+            for dep_path in iter_path_deps(data):
+                tgt = os.path.normpath(os.path.join(os.path.dirname(full), dep_path))
+                if not (tgt == root_real or tgt.startswith(root_real + "/")):
+                    rel_cargo = f"{repo_rel}/{f}" if repo_rel else f
+                    self.manifest["missing_deps"].append([rel_cargo, dep_path])
+
+    # -- repositories --------------------------------------------------------
+
+    def export_plain(self, rel):
+        base = self.abs(rel)
+        files = []
+        prev = self.prev.get(rel, {})
+        nested = []
+        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+            rd = os.path.relpath(dirpath, base)
+            rd = "" if rd == "." else rd
+            keep = []
+            for d in sorted(dirnames):
+                p = f"{rd}/{d}" if rd else d
+                full = os.path.join(dirpath, d)
+                if os.path.islink(full):
+                    filenames.append(d)
+                    continue
+                if d in PRUNE_DIR_NAMES or d == "target" or os.path.exists(os.path.join(full, "CACHEDIR.TAG")):
+                    self.exclude(p + "/", "cache or build output")
+                    continue
+                if os.path.lexists(os.path.join(full, ".git")):
+                    nested.append(f"{rel}/{p}" if rel else p)
+                    continue
+                keep.append(d)
+            dirnames[:] = keep
+            for fn in sorted(filenames):
+                p = f"{rd}/{fn}" if rd else fn
+                full = os.path.join(dirpath, fn)
+                if not self.check_secret_or_size(p, full):
+                    continue
+                e = self.file_entry(rel, p, prev)
+                if isinstance(e, list):
+                    files.append(e)
+        self.manifest["repos"].append({"path": rel, "kind": "plain", "files": files})
+        return nested
+
+    def make_bundle(self, rel, cwd, gitdir, fmt, refs, extra, have):
+        """Bundle all refs plus extra tips from a throwaway bare shadow repository.
+
+        The shadow borrows the source's objects through alternates, so the
+        source repository's own configuration is never used for packing, and
+        tips that are not refs (stash entries, a detached HEAD) can be named.
+        """
+        import shutil
+        import tempfile
+        shadow = tempfile.mkdtemp(prefix="shadow-", dir="/tmp")
+        try:
+            git(["init", "-q", "--bare", "--template=", f"--object-format={fmt}", shadow], "/tmp")
+            objects = os.path.realpath(os.path.join(gitdir, "objects"))
+            if not os.path.isdir(objects):
+                raise HelperError(f"{rel or '.'}: object directory missing")
+            with open(os.path.join(shadow, "objects", "info", "alternates"), "w") as f:
+                f.write(objects + "\n")
+            lines = [f"update {r} {o}\n" for r, o in sorted(refs.items())]
+            lines += [f"update refs/devpod-extra/{i} {o}\n" for i, o in enumerate(extra)]
+            if lines:
+                git(["update-ref", "--stdin"], shadow, input="".join(lines).encode())
+            args = ["bundle", "create", "-q", "-", "--all", *[f"^{o}" for o in have]]
+            rc, err, sent = self.out.add_process(f"bundle/{self.repo_index}", ["/usr/bin/git", *GIT_SAFE, *args], shadow)
+            if not sent and b"empty bundle" not in err and b"Refusing to create empty" not in err:
+                raise HelperError(f"{rel or '.'}: bundle failed: {err.decode(errors='replace')[:400]}")
+            return sent
+        finally:
+            shutil.rmtree(shadow, ignore_errors=True)
+
+    def export_git_repo(self, rel):
+        cwd = self.abs(rel)
+        gitdir, problem = resolve_gitdir(cwd, self.src)
+        if problem:
+            self.warn(f"{rel or '.'}: {problem}; repository not exported")
+            self.manifest.setdefault("unsupported", []).append([rel, problem])
+            return []
+        for p in repo_state_problems(gitdir):
+            self.warn(f"{rel or '.'}: {p}")
+            self.manifest.setdefault("unsupported", []).append([rel, p])
+        fmt = git(["rev-parse", "--show-object-format"], cwd).strip() or "sha1"
+        # HEAD
+        ok, sym = git_ok(["symbolic-ref", "-q", "HEAD"], cwd)
+        ok_oid, oid = git_ok(["rev-parse", "-q", "--verify", "HEAD^{commit}"], cwd)
+        oid = oid.strip() if ok_oid else None
+        if ok:
+            head = {"type": "branch" if oid else "unborn", "ref": sym.strip(), "oid": oid}
+        else:
+            head = {"type": "detached", "oid": oid}
+        # refs
+        refs = {}
+        for line in git(["for-each-ref", "--format=%(objectname) %(refname)"], cwd).splitlines():
+            o, _, r = line.partition(" ")
+            if OID_RE.match(o) and REF_RE.match(r):
+                refs[r] = o
+            else:
+                self.warn(f"{rel or '.'}: skipped unusual ref name")
+        # stash entries live in the refs/stash reflog, which bundles do not
+        # carry: record them and add each as an explicit bundle tip.
+        stash = []
+        if "refs/stash" in refs:
+            out = git(["log", "-g", "--no-color", "--format=%H%x00%gs", "refs/stash", "--"], cwd)
+            for line in out.splitlines():
+                o, _, msg = line.partition("\x00")
+                if OID_RE.match(o):
+                    stash.append([o, msg.replace("\n", " ")[:500]])
+            stash.reverse()  # oldest first
+        # bundle
+        bundles = []
+        extra = sorted({o for o, _ in stash} | ({oid} if oid and head["type"] == "detached" else set()))
+        tips = sorted(set(refs.values()) | set(extra) | ({oid} if oid else set()))
+        if tips and not self.opts.get("no_bundles"):
+            prereq = [] if self.full_bundles else [o for o in self.prereq.get(rel, []) if OID_RE.match(o)]
+            have = []
+            for o in prereq:
+                ok_c, _ = git_ok(["cat-file", "-e", f"{o}^{{commit}}"], cwd)
+                if ok_c:
+                    have.append(o)
+            new_tips = [t for t in tips if t not in set(have)]
+            if new_tips or not have:
+                if self.make_bundle(rel, cwd, gitdir, fmt, refs, extra, have):
+                    bundles.append(self.repo_index)
+        # index
+        raw = git(["ls-files", "-z", "-s"], cwd)
+        index = []
+        conflicts = False
+        for ent in filter(None, raw.split("\x00")):
+            meta, _, path = ent.partition("\t")
+            mode, o, stage = meta.split(" ")
+            if stage != "0":
+                conflicts = True
+            index.append([mode, o, int(stage), path])
+        if conflicts:
+            self.warn(f"{rel or '.'}: unresolved merge conflicts in the index")
+            self.manifest.setdefault("unsupported", []).append([rel, "unresolved conflicts"])
+        flags = git(["ls-files", "-z", "-v"], cwd)
+        if any(e[:1] in ("S", "s") or (e[:1].islower() and e[:1] != "") for e in filter(None, flags.split("\x00"))):
+            self.warn(f"{rel or '.'}: skip-worktree or assume-unchanged entries present")
+        # staged blobs not in HEAD's tree
+        head_tree = {}
+        if oid:
+            out = git(["ls-tree", "-r", "-z", "--full-tree", oid], cwd)
+            for ent in filter(None, out.split("\x00")):
+                meta, _, path = ent.partition("\t")
+                m, t, o = meta.split(" ")
+                head_tree[path] = o
+        staged = {}
+        need = [e for e in index if e[0] != "160000" and head_tree.get(e[3]) != e[1]]
+        if need:
+            payload = "".join(f"{e[1]}\n" for e in need).encode()
+            out = git(["cat-file", "--batch"], cwd, input=payload, binary=True)
+            pos = 0
+            for e in need:
+                nl = out.index(b"\n", pos)
+                hdr = out[pos:nl].decode()
+                pos = nl + 1
+                parts = hdr.split(" ")
+                if len(parts) < 3 or parts[1] != "blob":
+                    self.warn(f"{rel or '.'}: staged object missing for {e[3]}")
+                    continue
+                size = int(parts[2])
+                data = out[pos:pos + size]
+                pos += size + 1
+                if e[1] in staged:
+                    continue
+                if git_blob_oid(data, fmt) != e[1]:
+                    raise HelperError("staged blob hash mismatch")
+                self.out.add_bytes(f"git/{self.repo_index}/{e[1]}", data)
+                staged[e[1]] = True
+        # working tree: tracked + untracked (not ignored)
+        prev = self.prev.get(rel, {})
+        files = []
+        tracked = [e[3] for e in index if e[0] != "160000" and e[2] == 0]
+        gitlinks = [e[3] for e in index if e[0] == "160000"]
+        nested = []
+        for path in tracked:
+            ent = self.file_entry(rel, path, prev)
+            if isinstance(ent, list):
+                files.append(ent)
+            elif ent == "dir":
+                if os.path.lexists(os.path.join(cwd, path, ".git")):
+                    nested.append(f"{rel}/{path}" if rel else path)
+                else:
+                    self.warn(f"{rel or '.'}: tracked path {path} is now a directory")
+            elif ent == "special":
+                self.exclude(f"{rel}/{path}" if rel else path, "tracked path is a special file")
+        untracked = git(["ls-files", "-z", "-o", "--exclude-standard"], cwd)
+        untracked_files = []
+        for path in filter(None, untracked.split("\x00")):
+            proj = f"{rel}/{path}" if rel else path
+            if path.endswith("/"):
+                p = path.rstrip("/")
+                if os.path.lexists(os.path.join(cwd, p, ".git")):
+                    nested.append(f"{rel}/{p}" if rel else p)
+                continue
+            if not self.check_secret_or_size(proj, os.path.join(cwd, path)):
+                continue
+            ent = self.file_entry(rel, path, prev)
+            if isinstance(ent, list):
+                files.append(ent)
+                untracked_files.append(path)
+        gitlink_dirs = []
+        for g in gitlinks:
+            full = os.path.join(cwd, g)
+            if os.path.lexists(os.path.join(full, ".git")):
+                nested.append(f"{rel}/{g}" if rel else g)
+            elif os.path.isdir(full) and not os.path.islink(full) and not os.listdir(full):
+                gitlink_dirs.append(g)
+                self.warn(f"{(rel + '/') if rel else ''}{g}: submodule not checked out")
+            else:
+                self.warn(f"{(rel + '/') if rel else ''}{g}: submodule missing")
+        ign_nested, ign_keep = self.scan_ignored(rel, cwd)
+        nested += ign_nested
+        for path in ign_keep:
+            ent = self.file_entry(rel, path, prev)
+            if isinstance(ent, list):
+                files.append(ent)
+                untracked_files.append(path)
+        self.check_path_deps(rel, cwd, tracked + untracked_files)
+        # history information for review (workspace checkpoints)
+        logs = {}
+        base = self.patch_base.get(rel)
+        if base and OID_RE.match(base) and oid:
+            ok_b, _ = git_ok(["cat-file", "-e", f"{base}^{{commit}}"], cwd)
+            if ok_b:
+                out = git(["log", "--no-color", "--format=%H%x00%s", "-n", "200", f"{base}..{oid}"], cwd)
+                logs["HEAD"] = [l.split("\x00", 1) for l in out.splitlines() if "\x00" in l]
+                if self.opts.get("patches") and logs["HEAD"]:
+                    mbox = git(["format-patch", "--no-color", "--no-ext-diff", "--stdout", f"{base}..{oid}"], cwd, binary=True)
+                    self.out.add_bytes(f"patch/{self.repo_index}", mbox)
+        repo = {
+            "path": rel, "kind": "git", "object_format": fmt, "head": head, "refs": refs,
+            "bundle_members": bundles, "index": index, "files": files,
+            "has_gitlinks": bool(gitlinks), "repo_index": self.repo_index, "log": logs,
+            "staged": sorted(staged), "stash": stash, "gitlink_dirs": sorted(gitlink_dirs),
+        }
+        self.manifest["repos"].append(repo)
+        self.repo_index += 1
+        return sorted(set(nested))
+
+
+def iter_path_deps(data):
+    def deps_tables(d):
+        for key in ("dependencies", "dev-dependencies", "build-dependencies"):
+            t = d.get(key)
+            if isinstance(t, dict):
+                yield t
+        for t in (d.get("target") or {}).values():
+            if isinstance(t, dict):
+                yield from deps_tables(t)
+        ws = d.get("workspace")
+        if isinstance(ws, dict) and isinstance(ws.get("dependencies"), dict):
+            yield ws["dependencies"]
+        patch = d.get("patch")
+        if isinstance(patch, dict):
+            for t in patch.values():
+                if isinstance(t, dict):
+                    yield t
+    for t in deps_tables(data):
+        for v in t.values():
+            if isinstance(v, dict) and isinstance(v.get("path"), str):
+                yield v["path"]
+    ws = data.get("workspace")
+    if isinstance(ws, dict):
+        for m in ws.get("members", []) or []:
+            if isinstance(m, str) and not any(c in m for c in "*?["):
+                yield m
+
+
+def cmd_export(args):
+    opts = json.loads(sys.stdin.buffer.read() or b"{}")
+    src = args.src
+    if args.rel:
+        root_fd = open_root(src)
+        parts = check_rel(args.rel)
+        fd = open_dir_nofollow(root_fd, parts)
+        os.close(root_fd)
+        # Re-anchor on the opened directory so later lookups cannot be
+        # redirected by a symlink swapped into the path.
+        src = f"/proc/self/fd/{fd}"
+        src = os.readlink(src)
+        os.fchdir(fd)
+    out = FrameOut(sys.stdout.buffer)
+    Exporter(src, opts, out).run()
+    out.close()
+
+
+# ---------------------------------------------------------------------------
+# Materialize
+# ---------------------------------------------------------------------------
+
+class Materializer:
+    def __init__(self, backup, manifest, root_fd, staging_fd, mapping):
+        self.backup = backup
+        self.m = manifest
+        self.root_fd = root_fd
+        self.fd = staging_fd
+        self.mapping = mapping  # options from the host (build dir for remaps)
+        self.report = {"repos": 0, "files": 0, "links": 0, "warnings": []}
+
+    def blob_path(self, sha):
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise HelperError("bad blob name")
+        return os.path.join(self.backup, "objects", sha[:2], sha)
+
+    def bundle_path(self, sha):
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise HelperError("bad bundle name")
+        return os.path.join(self.backup, "bundles", sha + ".bundle")
+
+    def write_file(self, parts, sha, mode):
+        dfd = open_dir_nofollow(self.fd, parts[:-1], create=True)
+        try:
+            ofd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                          0o600, dir_fd=dfd)
+            try:
+                with open(self.blob_path(sha), "rb") as src:
+                    while True:
+                        b = src.read(CHUNK)
+                        if not b:
+                            break
+                        os.write(ofd, b)
+                os.fchmod(ofd, 0o755 if mode == 0o755 else 0o644)
+            finally:
+                os.close(ofd)
+        finally:
+            os.close(dfd)
+
+    def make_link(self, parts, target):
+        dfd = open_dir_nofollow(self.fd, parts[:-1], create=True)
+        try:
+            os.symlink(target, parts[-1], dir_fd=dfd)
+        finally:
+            os.close(dfd)
+
+    def repo_dir(self, rel):
+        parts = check_rel(rel, allow_empty=True)
+        fd = open_dir_nofollow(self.fd, parts, create=True)
+        return fd
+
+    def run(self):
+        for repo in self.m["repos"]:
+            rel = repo["path"]
+            fd = self.repo_dir(rel)
+            try:
+                cwd = f"/proc/self/fd/{fd}"
+                cwd = os.readlink(cwd)
+                if repo["kind"] == "git":
+                    self.git_repo(repo, cwd)
+                for ent in repo["files"]:
+                    parts = check_rel(ent[0])
+                    if ".git" in parts:
+                        raise HelperError(f"refusing path inside .git: {ent[0]}")
+                    if ent[1] == "f":
+                        self.write_file([*check_rel(rel, True), *parts], ent[3], ent[2])
+                        self.report["files"] += 1
+                    elif ent[1] == "l":
+                        self.make_link([*check_rel(rel, True), *parts], ent[2])
+                        self.report["links"] += 1
+                for g in repo.get("gitlink_dirs", []):
+                    gparts = check_rel(g)
+                    if ".git" in gparts:
+                        raise HelperError("bad gitlink path")
+                    gfd = open_dir_nofollow(self.fd, [*check_rel(rel, True), *gparts], create=True)
+                    os.close(gfd)
+                if repo["kind"] == "git":
+                    git(["update-index", "-q", "--refresh"], cwd, check=False)
+                self.report["repos"] += 1
+            finally:
+                os.close(fd)
+        build_rel = self.mapping.get("build_dir")
+        for path, target, kind in self.m.get("extra_links", []):
+            parts = check_rel(path)
+            if ".git" in parts:
+                continue
+            if kind == "remap":
+                if not build_rel:
+                    continue
+                target = os.path.join(build_rel, path)
+                root_path = self.mapping.get("root_path", "")
+                if root_path and target.startswith(root_path.rstrip("/") + "/"):
+                    tfd = open_dir_nofollow(self.root_fd, check_rel(target[len(root_path.rstrip("/")) + 1:]), create=True)
+                    os.close(tfd)
+            try:
+                self.make_link(parts, target)
+                self.report["links"] += 1
+            except (OSError, HelperError) as e:
+                self.report["warnings"].append(f"link {path}: {e}")
+
+    def git_repo(self, repo, cwd):
+        fmt = repo.get("object_format", "sha1")
+        if fmt not in ("sha1", "sha256"):
+            raise HelperError("bad object format")
+        git(["init", "-q", "--template=", f"--object-format={fmt}", "."], cwd)
+        for sha in repo.get("bundles", []):
+            git(["bundle", "unbundle", self.bundle_path(sha)], cwd)
+        stash = repo.get("stash") or []
+        lines = []
+        for ref, oid in sorted(repo["refs"].items()):
+            if not REF_RE.match(ref) or not OID_RE.match(oid):
+                raise HelperError("bad ref")
+            if ref == "refs/stash" and stash:
+                continue
+            lines.append(f"update {ref} {oid}\n")
+        if lines:
+            git(["update-ref", "--stdin"], cwd, input="".join(lines).encode())
+        ident = {"GIT_COMMITTER_NAME": "dev-podman", "GIT_COMMITTER_EMAIL": "dev-podman@localhost"}
+        for oid, msg in stash:
+            if not OID_RE.match(oid):
+                raise HelperError("bad stash entry")
+            git(["stash", "store", "-m", msg.replace("\n", " ")[:500], oid], cwd, env_extra=ident)
+        head = repo["head"]
+        if head["type"] in ("branch", "unborn"):
+            if not REF_RE.match(head["ref"]):
+                raise HelperError("bad HEAD ref")
+            git(["symbolic-ref", "HEAD", head["ref"]], cwd)
+        elif head["type"] == "detached" and head.get("oid"):
+            git(["update-ref", "--no-deref", "HEAD", head["oid"]], cwd)
+        for oid, sha in repo.get("staged_blobs", {}).items():
+            with open(self.blob_path(sha), "rb") as f:
+                data = f.read()
+            got = git(["hash-object", "-w", "--stdin"], cwd, input=data).strip()
+            if got != oid:
+                raise HelperError("staged blob mismatch")
+        if repo["index"]:
+            buf = []
+            for mode, oid, stage, path in repo["index"]:
+                if not re.fullmatch(r"[0-7]{6}", mode) or not OID_RE.match(oid):
+                    raise HelperError("bad index entry")
+                check_rel(path)
+                buf.append(f"{mode} {oid} {int(stage)}\t{path}\x00")
+            git(["update-index", "-z", "--index-info"], cwd, input="".join(buf).encode("utf-8", "surrogateescape"))
+        if repo.get("has_gitlinks"):
+            git(["config", "submodule.active", "."], cwd)
+
+
+def cmd_materialize(args):
+    opts = json.loads(sys.stdin.buffer.read() or b"{}")
+    backup = "/backup"
+    cp = args.checkpoint
+    if not re.fullmatch(r"[0-9A-Za-z._-]+", cp):
+        raise HelperError("bad checkpoint name")
+    with open(os.path.join(backup, "checkpoints", cp, "manifest.json"), "rb") as f:
+        manifest = json.load(f)
+    root_fd = open_root(args.root)
+    dest_parts = check_rel(args.dest)
+    parent_fd = open_dir_nofollow(root_fd, dest_parts[:-1], create=True)
+    try:
+        os.stat(dest_parts[-1], dir_fd=parent_fd, follow_symlinks=False)
+        raise HelperError("destination already exists; refusing to overwrite")
+    except FileNotFoundError:
+        pass
+    # The host may name the staging directory, so that an interrupted run
+    # (reinit) knows exactly which leftover is its own.
+    staging = opts.get("staging") or f".devpod-staging-{secrets.token_hex(6)}"
+    if not isinstance(staging, str) or not STAGING_RE.fullmatch(staging):
+        raise HelperError("bad staging name")
+    os.mkdir(staging, 0o700, dir_fd=parent_fd)
+    sfd = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent_fd)
+    m = Materializer(backup, manifest, root_fd, sfd, opts)
+    try:
+        m.run()
+        marker = opts.get("marker")
+        if marker:
+            try:
+                gfd = open_dir_nofollow(sfd, [".git"])
+                mfd = os.open("devpod-project", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=gfd)
+                os.write(mfd, (marker + "\n").encode())
+                os.close(mfd)
+                os.close(gfd)
+            except (OSError, HelperError):
+                pass
+        os.fchmod(sfd, 0o755)
+        os.close(sfd)
+        if opts.get("publish", True):
+            rename_noreplace(parent_fd, staging, parent_fd, dest_parts[-1])
+            m.report["published"] = args.dest
+        else:
+            m.report["staging"] = staging
+    except BaseException:
+        m.report["staging_left"] = "/".join([*dest_parts[:-1], staging])
+        raise
+    finally:
+        os.close(parent_fd)
+        os.close(root_fd)
+    sys.stdout.write(json.dumps({"ok": True, **m.report}))
+
+
+def cmd_probe(args):
+    root_fd = open_root(args.root)
+    parts = check_rel(args.path)
+    res = {"exists": False}
+    try:
+        pfd = open_dir_nofollow(root_fd, parts[:-1])
+    except FileNotFoundError:
+        print(json.dumps(res))
+        return
+    except HelperError as e:
+        print(json.dumps({"exists": True, "type": "blocked", "detail": str(e)}))
+        return
+    try:
+        st = os.stat(parts[-1], dir_fd=pfd, follow_symlinks=False)
+        res["exists"] = True
+        if stat.S_ISLNK(st.st_mode):
+            res["type"] = "symlink"
+        elif stat.S_ISDIR(st.st_mode):
+            res["type"] = "dir"
+            dfd = os.open(parts[-1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=pfd)
+            try:
+                names = os.listdir(dfd)
+                res["empty"] = not names
+                if ".git" in names:
+                    try:
+                        gfd = open_dir_nofollow(dfd, [".git"])
+                        try:
+                            mfd = os.open("devpod-project", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=gfd)
+                            res["marker"] = os.read(mfd, 256).decode("utf-8", "replace").strip()
+                            os.close(mfd)
+                        except OSError:
+                            pass
+                        os.close(gfd)
+                    except (OSError, HelperError):
+                        pass
+            finally:
+                os.close(dfd)
+        else:
+            res["type"] = "file"
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(pfd)
+    print(json.dumps(res))
+
+
+def cmd_publish(args):
+    """Atomically move a verified staging tree to its final name (no overwrite)."""
+    root_fd = open_root(args.root)
+    st_parts = check_rel(args.staging)
+    dst_parts = check_rel(args.dest)
+    if st_parts[:-1] != dst_parts[:-1] or not st_parts[-1].startswith(".devpod-staging-"):
+        raise HelperError("staging and destination must be siblings")
+    pfd = open_dir_nofollow(root_fd, dst_parts[:-1])
+    try:
+        rename_noreplace(pfd, st_parts[-1], pfd, dst_parts[-1])
+    finally:
+        os.close(pfd)
+        os.close(root_fd)
+    print(json.dumps({"ok": True}))
+
+
+def cmd_remove(args):
+    """Remove a tree under a root without following symlinks."""
+    import shutil
+    root_fd = open_root(args.root)
+    parts = check_rel(args.path)
+    pfd = open_dir_nofollow(root_fd, parts[:-1])
+    try:
+        st = os.stat(parts[-1], dir_fd=pfd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            shutil.rmtree(parts[-1], dir_fd=pfd)
+        else:
+            os.unlink(parts[-1], dir_fd=pfd)
+    finally:
+        os.close(pfd)
+        os.close(root_fd)
+    print(json.dumps({"ok": True}))
+
+
+def cmd_mkdirs(args):
+    root_fd = open_root(args.root)
+    fd = open_dir_nofollow(root_fd, check_rel(args.path), create=True)
+    os.close(fd)
+    os.close(root_fd)
+    print(json.dumps({"ok": True}))
+
+
+def cmd_retire(args):
+    """Rename a plain directory to or from a sibling `.devpod-retired-*` name.
+
+    Never overwrites, never follows a symlink, and only ever involves a
+    retired name, so it cannot be used to move arbitrary trees around.
+    """
+    root_fd = open_root(args.root)
+    src_parts = check_rel(args.src)
+    dst_parts = check_rel(args.dest)
+    if src_parts[:-1] != dst_parts[:-1]:
+        os.close(root_fd)
+        raise HelperError("source and destination must be siblings")
+    if not (RETIRED_RE.fullmatch(dst_parts[-1]) or RETIRED_RE.fullmatch(src_parts[-1])):
+        os.close(root_fd)
+        raise HelperError("one of the names must be a .devpod-retired- name")
+    pfd = open_dir_nofollow(root_fd, src_parts[:-1])
+    try:
+        st = os.stat(src_parts[-1], dir_fd=pfd, follow_symlinks=False)
+        if not stat.S_ISDIR(st.st_mode):
+            raise HelperError("source is not a plain directory")
+        rename_noreplace(pfd, src_parts[-1], pfd, dst_parts[-1])
+    finally:
+        os.close(pfd)
+        os.close(root_fd)
+    print(json.dumps({"ok": True}))
+
+
+def _repo_at(root_fd, project_abs, rel):
+    """(repo path, gitdir) of rel below an opened project root, or raise."""
+    parts = check_rel(rel, allow_empty=True)
+    fd = open_dir_nofollow(root_fd, parts)
+    try:
+        path = os.readlink(f"/proc/self/fd/{fd}")
+    finally:
+        os.close(fd)
+    gitdir, problem = resolve_gitdir(path, project_abs)
+    if problem:
+        raise HelperError(problem)
+    return path, gitdir
+
+
+def _commit_info(shadow, oids, spec):
+    """{input: oid} for the inputs that name an object of the peeled kind."""
+    if not oids:
+        return {}
+    out = git(["cat-file", "--batch-check=%(objectname) %(objecttype)"], shadow,
+              input="".join(f"{o}^{{{spec}}}\n" for o in oids).encode())
+    res = {}
+    for o, line in zip(oids, out.splitlines()):
+        parts = line.split(" ")
+        if len(parts) == 2 and parts[1] == spec and OID_RE.match(parts[0]):
+            res[o] = parts[0]
+    return res
+
+
+def _patch_ids(shadow, oids):
+    """{commit: stable patch-id}; commits without changes (and merges) get none."""
+    if not oids:
+        return {}
+    env = dict(GIT_ENV)
+    diff = subprocess.Popen(["/usr/bin/git", *GIT_SAFE, "diff-tree", "--stdin", "-p", "--root", "--no-color",
+                             "--no-ext-diff", "--no-textconv", "--no-renames"], cwd=shadow, env=env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    pid = subprocess.Popen(["/usr/bin/git", *GIT_SAFE, "patch-id", "--stable"], cwd=shadow, env=env,
+                           stdin=diff.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    diff.stdout.close()
+    diff.stdin.write("".join(f"{o}\n" for o in oids).encode())
+    diff.stdin.close()
+    out = pid.communicate()[0].decode("ascii", "replace")
+    diff.wait()
+    res = {}
+    for line in out.splitlines():
+        p, _, c = line.partition(" ")
+        if OID_RE.match(p) and OID_RE.match(c):
+            res[c] = p
+    return res
+
+
+def cmd_unique(args):
+    """Workspace commits whose changes the original lacks.
+
+    Input (stdin): {"repos": [{"path", "ws_tips", "src_tips"}], "limit"}.
+    For each repository, in a throwaway bare repository borrowing both object
+    stores: the commits reachable from the workspace's tips and not from the
+    original's; of those, a commit is covered when its tree is the tree of an
+    original tip, it changes nothing, or its patch-id matches a commit only
+    the original has (integrated with `git am` or a cherry-pick).
+    """
+    import shutil
+    import tempfile
+    opts = json.loads(sys.stdin.buffer.read() or b"{}")
+    limit = max(1, min(int(opts.get("limit", 2000)), 5000))
+    ws_root_fd = open_root(args.ws)
+    ws_fd = open_dir_nofollow(ws_root_fd, check_rel(args.ws_rel))
+    os.close(ws_root_fd)
+    ws_abs = os.readlink(f"/proc/self/fd/{ws_fd}")
+    src_fd = open_root(args.src)
+    src_abs = os.path.realpath(args.src)
+    results = []
+    for e in opts.get("repos", []):
+        rel = e.get("path", "")
+        res = {"path": rel}
+        results.append(res)
+        try:
+            ws_repo, ws_git = _repo_at(ws_fd, ws_abs, rel)
+            src_repo, src_git = _repo_at(src_fd, src_abs, rel)
+        except (HelperError, OSError) as err:
+            res["error"] = f"repository not comparable: {err}"[:300]
+            continue
+        fmt = git(["rev-parse", "--show-object-format"], ws_repo).strip() or "sha1"
+        if (git(["rev-parse", "--show-object-format"], src_repo).strip() or "sha1") != fmt:
+            res["error"] = "object formats differ"
+            continue
+        shadow = tempfile.mkdtemp(prefix="unique-", dir="/tmp")
+        try:
+            git(["init", "-q", "--bare", "--template=", f"--object-format={fmt}", shadow], "/tmp")
+            with open(os.path.join(shadow, "objects", "info", "alternates"), "w") as f:
+                for g in (ws_git, src_git):
+                    f.write(os.path.realpath(os.path.join(g, "objects")) + "\n")
+            ws_tips = sorted({o for o in e.get("ws_tips", []) if isinstance(o, str) and OID_RE.match(o)})
+            src_tips = sorted({o for o in e.get("src_tips", []) if isinstance(o, str) and OID_RE.match(o)})
+            ws_c = sorted(set(_commit_info(shadow, ws_tips, "commit").values()))
+            src_c = sorted(set(_commit_info(shadow, src_tips, "commit").values()))
+            spec = "".join(f"{o}\n" for o in ws_c) + "".join(f"^{o}\n" for o in src_c)
+            only_ws = git(["rev-list", "--stdin", f"--max-count={limit + 1}"], shadow,
+                          input=spec.encode()).split() if ws_c else []
+            res["candidates"] = min(len(only_ws), limit)
+            res["truncated"] = len(only_ws) > limit
+            only_ws = only_ws[:limit]
+            if not only_ws:
+                res["unique"], res["unique_count"], res["covered"] = [], 0, 0
+                continue
+            rspec = "".join(f"{o}\n" for o in src_c) + "".join(f"^{o}\n" for o in ws_c)
+            only_src = git(["rev-list", "--stdin", "--no-merges", "--max-count=20000"], shadow,
+                           input=rspec.encode()).split() if src_c else []
+            src_pids = set(_patch_ids(shadow, only_src).values())
+            src_trees = set(_commit_info(shadow, src_c, "tree").values())
+            ws_pids = _patch_ids(shadow, only_ws)
+            meta = git(["log", "--no-walk=unsorted", "--stdin", "--format=%H%x00%T%x00%P%x00%s"], shadow,
+                       input="".join(f"{o}\n" for o in only_ws).encode())
+            unique, covered = [], 0
+            for line in meta.splitlines():
+                f4 = line.split("\x00", 3)
+                if len(f4) != 4 or not OID_RE.match(f4[0]):
+                    continue
+                oid, tree, parents, subject = f4
+                merge = len(parents.split()) > 1
+                if tree in src_trees or (not merge and (oid not in ws_pids or ws_pids[oid] in src_pids)):
+                    covered += 1
+                else:
+                    unique.append([oid, subject[:200]])
+            res["unique_count"] = len(unique)
+            res["unique"] = unique[:50]
+            res["covered"] = covered
+        finally:
+            shutil.rmtree(shadow, ignore_errors=True)
+    os.close(ws_fd)
+    os.close(src_fd)
+    print(json.dumps({"ok": True, "repos": results}))
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="devpod-helper")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    e = sub.add_parser("export")
+    e.add_argument("--src", required=True)
+    e.add_argument("--rel", default="")
+    m = sub.add_parser("materialize")
+    m.add_argument("--checkpoint", required=True)
+    m.add_argument("--root", required=True)
+    m.add_argument("--dest", required=True)
+    p = sub.add_parser("probe")
+    p.add_argument("--root", required=True)
+    p.add_argument("--path", required=True)
+    u = sub.add_parser("publish")
+    u.add_argument("--root", required=True)
+    u.add_argument("--staging", required=True)
+    u.add_argument("--dest", required=True)
+    r = sub.add_parser("remove")
+    r.add_argument("--root", required=True)
+    r.add_argument("--path", required=True)
+    k = sub.add_parser("mkdirs")
+    k.add_argument("--root", required=True)
+    k.add_argument("--path", required=True)
+    t = sub.add_parser("retire")
+    t.add_argument("--root", required=True)
+    t.add_argument("--src", required=True)
+    t.add_argument("--dest", required=True)
+    q = sub.add_parser("unique")
+    q.add_argument("--ws", required=True)
+    q.add_argument("--ws-rel", required=True)
+    q.add_argument("--src", required=True)
+    args = ap.parse_args()
+    os.umask(0o022)
+    try:
+        {"export": cmd_export, "materialize": cmd_materialize, "probe": cmd_probe, "mkdirs": cmd_mkdirs,
+         "publish": cmd_publish, "remove": cmd_remove, "retire": cmd_retire, "unique": cmd_unique}[args.cmd](args)
+    except (HelperError, OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
+        log(f"error: {e}")
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

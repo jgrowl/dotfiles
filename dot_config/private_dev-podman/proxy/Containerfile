@@ -1,0 +1,14 @@
+# Egress proxy for dev-podman development containers.
+#
+# The only container with an uplink. It gets no drive mounts, source or
+# credentials: just the generated squid.conf (read-only). Squid tunnels
+# HTTPS with CONNECT and never intercepts TLS, so clients keep verifying
+# certificates end to end.
+ARG DEBIAN_IMAGE=docker.io/library/debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
+FROM ${DEBIAN_IMAGE}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends squid \
+ && rm -rf /var/lib/apt/lists/* \
+ && squid -v | head -1 > /etc/squid/devpod-version
+USER proxy
+ENTRYPOINT ["/usr/sbin/squid", "-N", "-f", "/etc/squid/devpod/squid.conf"]

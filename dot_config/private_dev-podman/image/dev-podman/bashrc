@@ -1,0 +1,21 @@
+# dev-podman: interactive shell setup inside the development container.
+# Sourced from /etc/bash.bashrc (interactive shells) and /etc/profile.d.
+
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+case ":$PATH:" in
+  *":$CARGO_HOME/bin:"*) ;;
+  *) PATH="$CARGO_HOME/bin:$HOME/.local/bin:$PATH" ;;
+esac
+export PATH
+
+if [ -n "${PS1:-}" ]; then
+  # Make the sandbox obvious: project alias and container in every prompt.
+  PS1='\[\e[1;35m\][devpod:${DEVPOD_PROJECT:-?}]\[\e[0m\] \[\e[1;34m\]\w\[\e[0m\]\$ '
+  case "$TERM" in
+    xterm*|foot*|alacritty*|tmux*|screen*)
+      PS1="\[\e]0;devpod:${DEVPOD_PROJECT:-?} \w\a\]$PS1" ;;
+  esac
+  alias ls='ls --color=auto'
+  alias vim='nvim --clean'
+  [ -r /usr/share/bash-completion/bash_completion ] && . /usr/share/bash-completion/bash_completion
+fi

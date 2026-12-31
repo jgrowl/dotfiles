@@ -1,0 +1,13 @@
+{
+  "theme": "dark",
+  "permissions": {
+    "deny": [
+      "Read(~/.claude/.credentials.json)",
+      "Edit(~/.claude/.credentials.json)",
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)"
+    ]
+  }
+}

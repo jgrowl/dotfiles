@@ -1,0 +1,155 @@
+# Development image for the dev-podman launcher (~/.local/bin/dev).
+#
+# Built by `dev rebuild` from a context the launcher assembles out of
+# ~/.config/dev-podman/image/ and a copy of ~/.config/nvim. No secrets or
+# project contents are ever part of the context. Versions are pinned here;
+# change one and run `dev rebuild`. The image records what it contains in
+# /opt/dev-podman/versions.txt.
+
+ARG DEBIAN_IMAGE=docker.io/library/debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea
+
+# ---------------------------------------------------------------------------
+# Rust toolchain and cargo-installed tools
+# ---------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS rust
+
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_INIT_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUST_TOOLCHAIN=1.100.0
+# Space-separated extra toolchains (for projects that pin another version).
+ARG RUST_EXTRA_TOOLCHAINS=""
+ARG RUST_TARGETS="wasm32-unknown-unknown"
+ARG TRUNK_VERSION=0.21.14
+# Must equal the wasm-bindgen version in a project's Cargo.lock.
+ARG WASM_BINDGEN_VERSION=0.2.129
+ARG JUST_VERSION=1.59.0
+ARG WATCHEXEC_VERSION=2.8.0
+ARG TREE_SITTER_VERSION=0.26.11
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev git libclang-dev clang \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    curl -fsSLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"; \
+    echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
+      -c clippy -c rustfmt -c rust-analyzer -c rust-src; \
+    for t in ${RUST_TARGETS}; do rustup target add --toolchain "${RUST_TOOLCHAIN}" "$t"; done; \
+    for tc in ${RUST_EXTRA_TOOLCHAINS}; do \
+      rustup toolchain install --profile minimal -c clippy -c rustfmt -c rust-analyzer -c rust-src "$tc"; \
+      for t in ${RUST_TARGETS}; do rustup target add --toolchain "$tc" "$t"; done; \
+    done; \
+    rm /tmp/rustup-init
+
+# One layer per tool so a version change rebuilds only that tool.
+RUN cargo install --locked --root /opt/tools trunk --version "${TRUNK_VERSION}"
+RUN cargo install --locked --root /opt/tools wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}"
+RUN cargo install --locked --root /opt/tools just --version "${JUST_VERSION}"
+RUN cargo install --locked --root /opt/tools watchexec-cli --version "${WATCHEXEC_VERSION}"
+RUN cargo install --locked --root /opt/tools tree-sitter-cli --version "${TREE_SITTER_VERSION}"
+
+# ---------------------------------------------------------------------------
+# Final image
+# ---------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE}
+
+ARG NVIM_VERSION=0.12.6
+ARG NVIM_SHA256=474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+ARG CLAUDE_CODE_VERSION=2.1.319
+ARG CLAUDE_AGENT_ACP_VERSION=0.101.0
+ARG GEMINI_CLI_VERSION=0.74.1
+ARG DEV_UID=1000
+ARG DEV_GID=1000
+
+# Native build dependencies follow the host's dev package set where projects
+# need them (OpenSSL, SQLite, compression, fonts for SVG/PDF tooling).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git less procps psmisc file xz-utils unzip zip gzip bzip2 zstd \
+      ripgrep fd-find jq tree bash-completion locales tzdata man-db \
+      build-essential pkg-config cmake clang lld gdb \
+      python3 python3-venv \
+      libssl-dev libsqlite3-dev sqlite3 zlib1g-dev liblzma-dev libbz2-dev libzstd-dev \
+      libfontconfig-dev libfreetype-dev \
+      lazygit \
+ && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+ && sed -i 's/^# *en_GB.UTF-8/en_GB.UTF-8/; s/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    curl -fsSLo /tmp/nvim.tgz "https://github.com/neovim/neovim/releases/download/v${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"; \
+    echo "${NVIM_SHA256}  /tmp/nvim.tgz" | sha256sum -c -; \
+    tar -C /opt -xzf /tmp/nvim.tgz; ln -s /opt/nvim-linux-x86_64/bin/nvim /usr/local/bin/nvim; rm /tmp/nvim.tgz; \
+    curl -fsSLo /tmp/node.txz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  /tmp/node.txz" | sha256sum -c -; \
+    mkdir -p /opt/node; tar -C /opt/node --strip-components=1 -xJf /tmp/node.txz; rm /tmp/node.txz
+
+ENV PATH=/opt/node/bin:/opt/cargo/bin:/opt/tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Claude Code, the ACP agent used by CodeCompanion's claude_code adapter, and
+# Gemini CLI for the gemini_cli adapter.
+# Auto-update is disabled at runtime (read-only image); update by changing
+# the versions above and running `dev rebuild`.
+RUN set -eu; \
+    npm install -g --no-fund --no-audit \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+      "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+      "@google/gemini-cli@${GEMINI_CLI_VERSION}"; \
+    npm cache clean --force; rm -rf /root/.npm
+
+COPY --from=rust /opt/rustup /opt/rustup
+COPY --from=rust /opt/cargo/bin /opt/cargo/bin
+COPY --from=rust /opt/tools /opt/tools
+
+RUN groupadd -g "${DEV_GID}" dev \
+ && useradd -m -u "${DEV_UID}" -g dev -s /bin/bash -d /home/dev dev
+
+COPY dev-podman/ /opt/dev-podman/
+COPY nvim-config/ /opt/dev-podman/nvim-config/
+RUN set -eu; \
+    chmod 0755 /opt/dev-podman/bin/*; \
+    find /opt/dev-podman -type d -exec chmod 0755 {} +; \
+    find /opt/dev-podman -type f ! -path '*/bin/*' -exec chmod 0644 {} +; \
+    install -m 0644 /opt/dev-podman/bashrc /etc/profile.d/zz-dev-podman.sh; \
+    cp /opt/dev-podman/bashrc /etc/bash.bashrc.d-dev-podman; \
+    printf '\n[ -r /etc/bash.bashrc.d-dev-podman ] && . /etc/bash.bashrc.d-dev-podman\n' >> /etc/bash.bashrc; \
+    { \
+      echo "image_built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+      echo "debian=$(cat /etc/debian_version)"; \
+      echo "nvim=$(nvim --version | head -1)"; \
+      echo "node=$(node --version)"; \
+      echo "npm=$(npm --version)"; \
+      echo "claude_code=$(claude --version 2>/dev/null | head -1)"; \
+      echo "claude_agent_acp=${CLAUDE_AGENT_ACP_VERSION}"; \
+      echo "gemini_cli=${GEMINI_CLI_VERSION}"; \
+      echo "rustc=$(RUSTUP_HOME=/opt/rustup rustc --version)"; \
+      echo "cargo=$(RUSTUP_HOME=/opt/rustup cargo --version)"; \
+      echo "rust_analyzer=$(RUSTUP_HOME=/opt/rustup rust-analyzer --version)"; \
+      echo "rust_targets=$(RUSTUP_HOME=/opt/rustup rustup target list --installed | tr '\n' ' ')"; \
+      echo "trunk=$(trunk --version)"; \
+      echo "wasm_bindgen=$(wasm-bindgen --version)"; \
+      echo "just=$(just --version)"; \
+      echo "watchexec=$(watchexec --version | head -1)"; \
+      echo "tree_sitter=$(tree-sitter --version)"; \
+      echo "git=$(git --version)"; \
+      echo "ripgrep=$(rg --version | head -1)"; \
+      echo "fd=$(fdfind --version)"; \
+      echo "python=$(python3 --version)"; \
+    } > /opt/dev-podman/versions.txt
+
+ENV RUSTUP_HOME=/opt/rustup \
+    LANG=en_GB.UTF-8 \
+    EDITOR=nvim VISUAL=nvim \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+USER dev
+WORKDIR /home/dev
+ENTRYPOINT ["/opt/dev-podman/bin/devpod-entrypoint"]
+CMD ["sleep", "infinity"]

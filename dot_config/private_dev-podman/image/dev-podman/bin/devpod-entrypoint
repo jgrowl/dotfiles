@@ -1,0 +1,57 @@
+#!/bin/sh
+# Container entrypoint: prepare the persistent home volume, then run CMD.
+#
+# The home volume (/home/dev) holds login, editor, plugin and tool state for
+# one project. The image supplies a pristine copy of the Neovim configuration;
+# it is installed into the volume whenever the image's copy changes, keeping
+# the previous one as ~/.config/nvim.prev so local experiments are not lost.
+set -eu
+
+umask 077
+cfg="$HOME/.config"
+mkdir -p "$cfg" "$HOME/.local/state" "$HOME/.local/share" "$HOME/.cache" "$HOME/.claude"
+
+stamp_src=/opt/dev-podman/nvim-config/.dev-podman-stamp
+stamp_dst="$cfg/nvim/.dev-podman-stamp"
+if [ -r "$stamp_src" ] && ! cmp -s "$stamp_src" "$stamp_dst" 2>/dev/null; then
+  if [ -e "$cfg/nvim" ]; then
+    rm -rf "$cfg/nvim.prev"
+    mv "$cfg/nvim" "$cfg/nvim.prev"
+  fi
+  cp -a /opt/dev-podman/nvim-config "$cfg/nvim"
+fi
+
+# Container-only Neovim additions (clipboard, title, Claude terminal). They go
+# into stdpath('data')/site, which lazy.nvim keeps on 'runtimepath' (it drops
+# $XDG_DATA_DIRS), and are refreshed from the image on every start.
+mkdir -p "$HOME/.local/share/nvim/site/plugin"
+cp /opt/dev-podman/share/nvim/site/plugin/dev-podman.lua "$HOME/.local/share/nvim/site/plugin/dev-podman.lua"
+
+# Theme chosen on the host (dark/light), passed by the launcher.
+case "${DEVPOD_THEME:-}" in
+  dark|light)
+    mkdir -p "$HOME/.local/state/theme"
+    printf '%s\n' "$DEVPOD_THEME" > "$HOME/.local/state/theme/mode"
+    ;;
+esac
+
+# Claude Code: container-specific settings and instructions, seeded once.
+# ~/.claude is the user's to change afterwards.
+[ -e "$HOME/.claude/settings.json" ] || cp /opt/dev-podman/claude/settings.json "$HOME/.claude/settings.json"
+[ -e "$HOME/.claude/CLAUDE.md" ] || cp /opt/dev-podman/claude/CLAUDE.md "$HOME/.claude/CLAUDE.md"
+
+# Git identity for commits made in the container (seeded once from the
+# launcher's environment; no credentials are involved).
+gitcfg="$cfg/git/config"
+if [ ! -e "$gitcfg" ]; then
+  mkdir -p "$cfg/git"
+  {
+    printf '[init]\n\tdefaultBranch = main\n'
+    printf '[safe]\n\tdirectory = *\n'
+    if [ -n "${DEVPOD_GIT_NAME:-}" ] && [ -n "${DEVPOD_GIT_EMAIL:-}" ]; then
+      printf '[user]\n\tname = %s\n\temail = %s\n' "$DEVPOD_GIT_NAME" "$DEVPOD_GIT_EMAIL"
+    fi
+  } > "$gitcfg"
+fi
+
+exec "$@"

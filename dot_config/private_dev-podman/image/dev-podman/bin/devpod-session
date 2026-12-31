@@ -1,0 +1,159 @@
+#!/usr/bin/python3 -I
+"""Session wrapper inside the development container (started by `dev`).
+
+  devpod-session [--secrets-fd N] [--relay-fd M --listen PORT:INDEX ...] -- COMMAND...
+
+--secrets-fd   an inherited pipe with LLM credentials; left open for COMMAND
+               (Neovim reads and closes it) and closed in the relay.
+--relay-fd     an inherited control socket to the host launcher. For each
+               --listen, a relay accepts connections on 127.0.0.1:PORT in the
+               container, asks the host for service INDEX (one byte), and
+               receives an already connected socket (SCM_RIGHTS). The host
+               decides where INDEX connects; nothing here can name a
+               destination. The relay ends with COMMAND (parent-death signal).
+
+No credentials pass through this program's arguments or environment.
+"""
+
+import argparse
+import ctypes
+import os
+import select
+import signal
+import socket
+import sys
+import threading
+
+MAX_CONNECTIONS = 32
+
+
+def pump(a, b):
+    try:
+        while True:
+            r, _, _ = select.select([a, b], [], [], 600)
+            if not r:
+                return
+            for s in r:
+                data = s.recv(65536)
+                if not data:
+                    return
+                (b if s is a else a).sendall(data)
+    except OSError:
+        return
+    finally:
+        for s in (a, b):
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def relay(ctl_fd, listens):
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(1, signal.SIGTERM, 0, 0, 0)  # PR_SET_PDEATHSIG
+    ctl = socket.socket(fileno=ctl_fd)
+    lock = threading.Lock()
+    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def serve(port, index):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            srv.bind(("127.0.0.1", port))
+        except OSError as e:
+            sys.stderr.write(f"devpod-session: relay port {port} unavailable ({e.strerror}); "
+                             "another session may already serve it\n")
+            return
+        srv.listen(16)
+        while True:
+            client, _ = srv.accept()
+            if not slots.acquire(blocking=False):
+                client.close()
+                continue
+            try:
+                with lock:
+                    ctl.sendall(bytes([index]))
+                    msg, fds, _, _ = socket.recv_fds(ctl, 1, 1)
+                if not msg:
+                    os._exit(0)
+                if msg != b"\x01" or not fds:
+                    for fd in fds:
+                        os.close(fd)
+                    client.close()
+                    slots.release()
+                    continue
+                upstream = socket.socket(fileno=fds[0])
+            except OSError:
+                client.close()
+                slots.release()
+                os._exit(0)
+
+            def run(c=client, u=upstream):
+                try:
+                    pump(c, u)
+                finally:
+                    slots.release()
+            threading.Thread(target=run, daemon=True).start()
+
+    threads = [threading.Thread(target=serve, args=(p, i), daemon=True) for p, i in listens]
+    for t in threads:
+        t.start()
+    # Exit when the host closes the control socket or the session ends.
+    while True:
+        try:
+            r, _, _ = select.select([ctl], [], [], 5)
+        except OSError:
+            os._exit(0)
+        if os.getppid() == 1:
+            os._exit(0)
+        if r:
+            with lock:
+                try:
+                    peek = ctl.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    os._exit(0)
+                if not peek:
+                    os._exit(0)
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="devpod-session")
+    ap.add_argument("--secrets-fd", type=int)
+    ap.add_argument("--relay-fd", type=int)
+    ap.add_argument("--listen", action="append", default=[])
+    ap.add_argument("command", nargs=argparse.REMAINDER)
+    a = ap.parse_args()
+    cmd = a.command[1:] if a.command[:1] == ["--"] else a.command
+    if not cmd:
+        sys.exit("devpod-session: no command")
+    listens = []
+    for spec in a.listen:
+        port, _, idx = spec.partition(":")
+        port, idx = int(port), int(idx)
+        if not (1024 <= port <= 65535 and 0 <= idx < 256):
+            sys.exit("devpod-session: bad --listen")
+        listens.append((port, idx))
+    if a.relay_fd is not None and listens:
+        pid = os.fork()
+        if pid == 0:
+            if a.secrets_fd is not None:
+                os.close(a.secrets_fd)
+            try:
+                os.setsid()
+            except OSError:
+                pass
+            relay(a.relay_fd, listens)
+            os._exit(0)
+    if a.relay_fd is not None:
+        os.close(a.relay_fd)
+    if a.secrets_fd is not None:
+        os.set_inheritable(a.secrets_fd, True)
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        os.environ.pop(name, None)
+    os.execvp(cmd[0], cmd)
+
+
+if __name__ == "__main__":
+    main()

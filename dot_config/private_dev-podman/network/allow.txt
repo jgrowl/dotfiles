@@ -1,0 +1,59 @@
+# Destinations the dev-podman proxy allows (HTTPS on port 443 only).
+#
+# One domain per line. A leading dot also allows every subdomain
+# (".github.com" allows "api.github.com" and "github.com").
+# Machine-specific additions go in ~/.config/dev-podman/network/allow.local.txt
+# (not managed by chezmoi): `dev net allow <domain>` appends there and
+# reloads the proxy. No image rebuild or container restart is needed.
+#
+# Private, loopback, link-local, metadata and LAN addresses are always
+# refused, whatever a name resolves to.
+
+# Claude Code: API, login and account.
+api.anthropic.com
+console.anthropic.com
+claude.ai
+.claude.ai
+platform.claude.com
+claude.com
+
+# CodeCompanion providers (dev --llm): openai_responses, gemini (HTTP) and
+# gemini_cli (ACP, API-key auth). Keys are supplied per Neovim session only.
+api.openai.com
+generativelanguage.googleapis.com
+
+# Rust toolchain and crates.
+static.rust-lang.org
+crates.io
+index.crates.io
+static.crates.io
+static.docs.rs
+
+# npm.
+registry.npmjs.org
+
+# Python packages.
+pypi.org
+files.pythonhosted.org
+
+# GitHub: Neovim plugins (lazy.nvim), Mason tools, tree-sitter parsers,
+# release downloads.
+github.com
+codeload.github.com
+api.github.com
+raw.githubusercontent.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+luarocks.org
+
+# Ephemeris and astronomical data origins used by project download scripts.
+ssd.jpl.nasa.gov
+ssd-api.jpl.nasa.gov
+naif.jpl.nasa.gov
+eclipse.gsfc.nasa.gov
+aa.usno.navy.mil
+maia.usno.navy.mil
+hpiers.obspm.fr
+gea.esac.esa.int
+cdsarc.cds.unistra.fr
+minorplanetcenter.net
