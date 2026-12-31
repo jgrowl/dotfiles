@@ -23,6 +23,7 @@
           + (apt_packages_cpu[hw.cpu.vendor] | default([]))
           + (apt_packages_desktop if desktop else [])
           + (apt_packages_dev if f.dev | bool else [])
+          + (apt_packages_podman if f.dev | bool else [])
           + (apt_packages_gpu_amd if hw.gpu.amd else [])
           + (apt_packages_gpu_nvidia if nvidia else [])
           + (apt_packages_gpu_nvidia_dev if nvidia and f.dev | bool else [])

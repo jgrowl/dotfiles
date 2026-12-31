@@ -239,6 +239,17 @@ apt_packages_dev:
   - nettle-dev
   - zlib1g-dev
 
+# machine_features.dev: rootless Podman for the dev-podman launcher
+# (~/.local/bin/dev). Rootless only: no group membership or daemon needed;
+# Debian's adduser gives new users /etc/subuid and /etc/subgid ranges.
+apt_packages_podman:
+  - podman
+  - passt
+  - uidmap
+  - netavark
+  - aardvark-dns
+  - catatonit
+
 # Keyed by hw.cpu.vendor.
 apt_packages_cpu:
   amd:
