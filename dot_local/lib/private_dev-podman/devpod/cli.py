@@ -471,7 +471,7 @@ def main(argv=None):
             if cmd == "edit" and llm is None and LLMConfig(cfg).default:
                 llm = "default"
             return run_session(cfg, reg, rec, sub, command, offline=ns.offline, ports=ns.port,
-                               llm=llm if cmd == "edit" else None, llm_explicit=explicit)
+                               llm=llm if cmd == "edit" else None, llm_explicit=explicit, kind=cmd)
         if cmd == "run":
             if "--" not in rest:
                 raise DevError("usage: dev run [PROJECT] -- COMMAND...")
@@ -481,7 +481,7 @@ def main(argv=None):
                 raise DevError("usage: dev run [PROJECT] -- COMMAND...")
             rec, sub = resolve(cfg, reg, head[0] if head else None, init_ok=True, yes=ns.yes)
             return run_session(cfg, reg, rec, sub, command, offline=ns.offline, ports=ns.port,
-                               llm=ns.llm, llm_explicit=ns.llm is not None)
+                               llm=ns.llm, llm_explicit=ns.llm is not None, kind="run")
         if cmd == "init":
             ap = sub_parser("init")
             g = ap.add_mutually_exclusive_group()

@@ -52,6 +52,39 @@ opens the same subdirectory. A repository nested inside an unregistered one
 is ambiguous; choose with `dev init --root PATH`. A plain directory is
 imported with `dev init --dir PATH`.
 
+## tmux window names
+
+Inside tmux, an interactive session labels its window with the project's
+first alias (else the original checkout's directory name) and the session
+type: `dev` → `myproj`, `dev shell` → `myproj:sh`, `dev claude` →
+`myproj:claude`, `dev run` → `myproj:run`, plus `:offline` when the
+container runs without network. `status`, `diff`, `backup`, `doctor` and the
+other commands do not touch tmux.
+
+How (`devpod/tmux.py`, `~/.tmux.conf` "Window names" and "Tab labels"):
+
+* The launcher sets pane options on its own pane (`$TMUX_PANE`, checked
+  against its terminal): `@devpod_label`, `@devpod_cmd` (the pane's command
+  at that moment, `python3`) and `@devpod_owner` (its PID). It removes them
+  when the session ends, unless another launcher has since taken the pane.
+  It never renames windows.
+* `automatic-rename-format` and the tab label show `@devpod_label` while the
+  pane still runs `@devpod_cmd`. Window formats read the active pane's
+  options, so each pane of a split window shows its own label when selected,
+  and concurrent sessions in other panes and windows are independent.
+* Manually named windows (prefix `,`) keep their name, as before.
+* A launcher killed without cleanup (SIGKILL, closed terminal) leaves its
+  options set but invisible: the label shows only while the pane's command
+  is still `python3`, and the next `dev` in that pane replaces them. (Another
+  Python program started in that pane before then would show the old label.)
+* No-op outside tmux, without a terminal, for background jobs, or when tmux
+  fails. tmux is called only on the host with a sanitized environment;
+  `TMUX`, `TMUX_PANE` and the socket never reach the container.
+
+Tests: `scripts/tests/dev-podman/tmux-test.py` (private tmux server loaded
+with the naming lines of `dot_tmux.conf`; `--unit-only` skips the part that
+starts containers).
+
 ## Storage layout
 
 | Path | Contents | Trust |

@@ -12,6 +12,7 @@ from .registry import find_git_root
 from .util import DevError, FileLock, clean, info, is_locked, warn
 from .llm import LLMConfig, RelayServer, secrets_pipe
 from .llm import resolve as resolve_llm
+from .tmux import PaneLabel, label_for
 from .workflow import RW, _code_rel, init_project, safe_checkpoint
 
 
@@ -234,9 +235,16 @@ def _warn_config_drift(pid):
              "image's version back).")
 
 
-def run_session(cfg, reg, rec, subdir, command, offline=False, ports=(), llm=None, llm_explicit=False):
+def run_session(cfg, reg, rec, subdir, command, offline=False, ports=(), llm=None, llm_explicit=False, kind="edit"):
     """Run command in the project's container. llm: provider spec for Neovim
-    sessions ('default', 'all', 'a,b'); credentials go only to this session."""
+    sessions ('default', 'all', 'a,b'); credentials go only to this session.
+    kind ('edit', 'shell', 'claude', 'run') names the tmux pane label."""
+    want_offline = offline or cfg.policy["network"]["mode"] == "offline"
+    with PaneLabel(label_for(rec, kind, want_offline)) as pane:
+        return _run_session(cfg, reg, rec, subdir, command, offline, ports, llm, llm_explicit, kind, pane)
+
+
+def _run_session(cfg, reg, rec, subdir, command, offline, ports, llm, llm_explicit, kind, pane):
     pid = rec["id"]
     is_nvim = bool(command) and command[0] == "nvim"
     if llm and llm != "none" and not is_nvim:
@@ -261,7 +269,10 @@ def run_session(cfg, reg, rec, subdir, command, offline=False, ports=(), llm=Non
         # project first and then looks for sessions, so one of the two sees
         # the other.
         _ready(reg.get(pid) or rec)
-        ensure_container(cfg, reg, rec, offline, ports)
+        network = ensure_container(cfg, reg, rec, offline, ports)
+        actual = label_for(rec, kind, network == "offline")
+        if pane.active and actual != pane.label:
+            pane.set(actual)  # e.g. --offline while the container already runs with network
         workdir = rec["workspace"]
         if subdir:
             cand = os.path.join(rec["workspace"], subdir)
