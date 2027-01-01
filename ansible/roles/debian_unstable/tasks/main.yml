@@ -17,6 +17,13 @@
     # NVIDIA packages only when a card is present AND opted in for compute.
     nvidia: "{{ hw.gpu.nvidia and (f.nvidia_compute | bool) }}"
     docker_ce: "{{ 'docker-ce' in ansible_facts.packages }}"
+    # Facts added to detect-hardware.sh later; absent in older output.
+    system: "{{ hw.system | default({'vendor': 'other', 'laptop': false}) }}"
+    wifi_vendors: "{{ hw.wifi.vendors | default([]) }}"
+    laptop_packages: >-
+      {{ apt_packages_laptop
+         | reject('equalto', 'tlp' if 'power-profiles-daemon' in ansible_facts.packages else '')
+         | list }}
   ansible.builtin.set_fact:
     apt_packages_selected: >-
       {{ (apt_packages_base
@@ -28,6 +35,10 @@
           + (apt_packages_gpu_nvidia if nvidia else [])
           + (apt_packages_gpu_nvidia_dev if nvidia and f.dev | bool else [])
           + (apt_packages_gpu_mesa_desktop if mesa and desktop else [])
+          + (apt_packages_gpu_intel_desktop if hw.gpu.intel and desktop else [])
+          + (laptop_packages if system.laptop | bool else [])
+          + (apt_packages_system[system.vendor] | default([]))
+          + (wifi_vendors | map('extract', apt_packages_wifi) | select('defined') | flatten)
           + (apt_packages_gaming if gaming else [])
           + (apt_packages_gaming_mesa if gaming and mesa else [])
           + (apt_packages_containers if f.containers | bool and not docker_ce else [])
@@ -54,6 +65,9 @@
       hardware: >-
         cpu={{ hw.cpu.vendor }} gpus={{ hw.gpu.vendors | join(',') }}
         primary={{ hw.gpu.primary }} virt={{ hw.virt }}
+        system={{ hw.system.vendor | default('other') }}
+        laptop={{ hw.system.laptop | default(false) }}
+        wifi={{ (hw.wifi.vendors | default([])) | join(',') }}
       features: "{{ machine_features }}"
       selected: "{{ apt_packages_selected | length }} packages"
       missing: >-

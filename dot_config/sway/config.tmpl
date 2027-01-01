@@ -109,6 +109,14 @@ input * {
     bindsym --locked XF86AudioNext exec playerctl next
     bindsym --locked XF86AudioPrev exec playerctl previous
     bindsym --locked XF86AudioStop exec playerctl stop
+{{- if dig "system" "laptop" false .hw }}
+
+    # Screen and keyboard backlight (laptops; brightnessctl goes through logind)
+    bindsym --locked XF86MonBrightnessUp exec brightnessctl -q set 5%+
+    bindsym --locked XF86MonBrightnessDown exec brightnessctl -q -n set 5%-
+    bindsym --locked XF86KbdBrightnessUp exec brightnessctl -q -c leds -d '*kbd_backlight' set 10%+
+    bindsym --locked XF86KbdBrightnessDown exec brightnessctl -q -c leds -d '*kbd_backlight' set 10%-
+{{- end }}
 
     # Lock the system with password
     bindsym $mod+Shift+Ctrl+l exec /usr/bin/swaylock -C ~/.config/swaylock/config

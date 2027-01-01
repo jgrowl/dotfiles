@@ -10,7 +10,12 @@
 #   {"gpu":{"vendors":["amd","nvidia"],"amd":true,"nvidia":true,"intel":false,
 #           "primary":"amd","primary_drm":"/dev/dri/by-path/pci-...-card",
 #           "drm_count":2},
-#    "cpu":{"vendor":"amd"},"virt":"none"}
+#    "cpu":{"vendor":"amd"},"virt":"none",
+#    "system":{"vendor":"apple","laptop":true},
+#    "wifi":{"vendors":["broadcom"],"broadcom":true}}
+#
+# system.vendor and the chassis type come from world-readable DMI files; no
+# serial numbers or model names are read.
 set -eu
 
 vendor_name() {
@@ -78,11 +83,58 @@ fi
 virt="$(systemd-detect-virt 2>/dev/null || true)"
 [ -n "$virt" ] || virt=none
 
+# Chassis types 8-10, 14 and 30-32 are portables, laptops, notebooks,
+# sub-notebooks, tablets, convertibles and detachables. A system battery also
+# counts; batteries of mice and other peripherals have scope "Device".
+laptop=false
+case "$(cat /sys/class/dmi/id/chassis_type 2>/dev/null || true)" in
+  8|9|10|14|30|31|32) laptop=true ;;
+esac
+for ps in /sys/class/power_supply/*; do
+  [ "$(cat "$ps/type" 2>/dev/null || true)" = Battery ] || continue
+  [ "$(cat "$ps/scope" 2>/dev/null || true)" = Device ] && continue
+  laptop=true
+done
+
+sys_vendor=other
+case "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || true)" in
+  "Apple Inc."|"Apple Computer, Inc.") sys_vendor=apple ;;
+esac
+
+# Wireless controllers (PCI class 0x0280), by chip vendor, for firmware.
+wifi_vendors=""
+for dev in /sys/bus/pci/devices/*; do
+  [ -r "$dev/class" ] || continue
+  case "$(cat "$dev/class")" in
+    0x0280*) ;;
+    *) continue ;;
+  esac
+  case "$(cat "$dev/vendor")" in
+    0x14e4) name=broadcom ;;
+    0x8086) name=intel ;;
+    0x168c|0x17cb) name=qualcomm ;;
+    0x10ec) name=realtek ;;
+    0x14c3) name=mediatek ;;
+    *) name=other ;;
+  esac
+  case " $wifi_vendors " in
+    *" $name "*) ;;
+    *) wifi_vendors="$wifi_vendors $name" ;;
+  esac
+done
+wifi_json=""
+for v in $wifi_vendors; do
+  wifi_json="$wifi_json${wifi_json:+,}\"$v\""
+done
+wifi_broadcom=false
+case " $wifi_vendors " in *" broadcom "*) wifi_broadcom=true ;; esac
+
 vendor_json=""
 for v in $vendors; do
   vendor_json="$vendor_json${vendor_json:+,}\"$v\""
 done
 
-printf '{"gpu":{"vendors":[%s],"amd":%s,"nvidia":%s,"intel":%s,"primary":"%s","primary_drm":"%s","drm_count":%d},"cpu":{"vendor":"%s"},"virt":"%s"}\n' \
+printf '{"gpu":{"vendors":[%s],"amd":%s,"nvidia":%s,"intel":%s,"primary":"%s","primary_drm":"%s","drm_count":%d},"cpu":{"vendor":"%s"},"virt":"%s","system":{"vendor":"%s","laptop":%s},"wifi":{"vendors":[%s],"broadcom":%s}}\n' \
   "$vendor_json" "$(has amd)" "$(has nvidia)" "$(has intel)" \
-  "$primary" "$primary_drm" "$drm_count" "$cpu_vendor" "$virt"
+  "$primary" "$primary_drm" "$drm_count" "$cpu_vendor" "$virt" \
+  "$sys_vendor" "$laptop" "$wifi_json" "$wifi_broadcom"

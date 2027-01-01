@@ -30,6 +30,14 @@
 	sort = version:refname
 [help]
 	autocorrect = prompt
+{{- if dig "onePasswordSSH" false . }}
+
+# Git over SSH authenticates with keys held by the 1Password app's SSH agent
+# (Settings > Developer > Use the SSH agent). Only git uses it; other ssh
+# commands keep SSH_AUTH_SOCK. Keys in ~/.ssh are still offered as well.
+[core]
+	sshCommand = ssh -o IdentityAgent=~/.1password/agent.sock
+{{- end }}
 {{- if lookPath "delta" }}
 
 # delta: syntax-highlighted diffs; n/N jump between files in the pager.

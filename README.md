@@ -33,13 +33,33 @@ See [KEYBINDINGS.md](KEYBINDINGS.md) for a cheat sheet of the sway, tmux, zsh an
 
 ## New machine: bootstrap.sh (once)
 
-As your normal user (needs sudo):
+As your normal user:
 
     bash -c "$(curl -fsSL https://raw.githubusercontent.com/jgrowl/dotfiles/main/bootstrap.sh)"
 
 It installs git, curl, ansible and chezmoi, clones this repo with chezmoi
 (asking the machine's feature questions), then runs `dotfiles-sync`. From an
 existing clone, run `./bootstrap.sh` instead.
+
+If sudo is missing (Debian installed with a root password), it asks for the
+root password once, installs sudo, adds you to the `sudo` group and writes
+`/etc/sudoers.d/90-bootstrap-<user>` so sudo works before you log in again.
+That file can be deleted after the next login. (Leaving the root password
+empty in the installer sets up sudo instead.)
+
+### Pushing
+
+The clone fetches over HTTPS (no credentials needed) and bootstrap sets the
+push URL to SSH. To push, either:
+
+* answer yes to "Git over SSH uses the 1Password SSH agent" (desktops): sign
+  in to the 1Password app, enable Settings > Developer > Use the SSH agent,
+  and keep the GitHub key in 1Password. Git then uses
+  `~/.1password/agent.sock`; no private key is stored on the machine.
+* or create a key for this machine (`ssh-keygen -t ed25519`) and add its
+  public half to GitHub.
+
+For a clone made before this: `git remote set-url --push origin git@github.com:jgrowl/dotfiles.git`.
 
 ## Any time: dotfiles-sync
 
@@ -54,7 +74,8 @@ the pull when the repo has local changes. Options: `--no-pull`,
 
 `chezmoi init` asks once per machine for features that cannot be detected and
 detects hardware with `scripts/detect-hardware.sh` (GPU vendors, which GPU
-drives the display, CPU vendor, VM guest). Everything is stored in the local,
+drives the display, CPU vendor, VM guest, laptop, Apple hardware, wireless
+chip vendors). Everything is stored in the local,
 untracked `~/.config/chezmoi/chezmoi.toml`; no hostnames are needed in this
 repo.
 
@@ -67,6 +88,16 @@ repo.
 | `ollama` | deploys the ollama user service; the binary is installed by hand |
 | `nvidiaCompute` | asked only when an NVIDIA card is detected: headless driver, CUDA runtime, `nvidia-smi` |
 | `vmHost` | libvirt, looking-glass, scream, USB passthrough helpers |
+| `onePasswordSSH` | asked only on desktops: git over SSH uses the 1Password SSH agent |
+
+Detected, not asked:
+
+| Fact | Effect |
+|---|---|
+| `hw.system.laptop` (DMI chassis type or a system battery) | tlp (unless power-profiles-daemon is installed), upower, brightnessctl, iw; sway brightness and keyboard-backlight keys |
+| `hw.system.vendor = apple` | mbpfan (fan control) |
+| `hw.wifi.vendors` contains `broadcom` | firmware-brcm80211 (brcmfmac chips such as the BCM43602; BCM4360 and older need `broadcom-sta-dkms` by hand) |
+| Intel GPU on a desktop | intel-media-va-driver (VA-API) |
 
 The NVIDIA desktop driver (OpenGL/Vulkan/X stack) is never installed; displays
 run on AMD/Intel. An NVIDIA card without `nvidiaCompute` gets no NVIDIA

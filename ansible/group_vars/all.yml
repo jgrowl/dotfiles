@@ -281,6 +281,33 @@ apt_packages_gpu_nvidia_dev:
 apt_packages_gpu_mesa_desktop:
   - mesa-vulkan-drivers
 
+# Intel GPU present and desktop: VA-API video decoding (Broadwell and newer).
+apt_packages_gpu_intel_desktop:
+  - intel-media-va-driver
+
+# hw.system.laptop (DMI chassis type or a system battery): power management,
+# battery status and backlight control. tlp is skipped when
+# power-profiles-daemon is installed (the two conflict).
+apt_packages_laptop:
+  - tlp
+  - upower
+  - brightnessctl
+  - iw
+
+# Keyed by hw.system.vendor.
+apt_packages_system:
+  apple:
+    # Fan control through applesmc (the SMC otherwise runs fans late and loud).
+    - mbpfan
+
+# Wireless chip vendors in hw.wifi (non-free-firmware). Broadcom: firmware
+# for the in-kernel brcmfmac driver (BCM43602, BCM4350, ...). Chips that need
+# the proprietary wl driver (BCM4360 and older) are not covered; install
+# broadcom-sta-dkms by hand for those.
+apt_packages_wifi:
+  broadcom:
+    - firmware-brcm80211
+
 # machine_features.gaming (requires desktop; enables i386).
 apt_packages_gaming:
   - steam-installer
