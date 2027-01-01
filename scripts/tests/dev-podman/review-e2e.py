@@ -213,6 +213,8 @@ def main():
         r = dev("review", "dotfiles")
         out = o(r)
         branch2 = next((w for w in out.split() if w.startswith("review/dotfiles-")), None)
+        print("---- `dev review` summary of the rejected proposal ----\n" + r.stdout.decode(errors="replace")
+              + "---- end ----", flush=True)
         att = out.split("ATTENTION", 1)[-1].split("not transferred", 1)[0]
         for path, what in ((".githooks/pre-commit", "Git hook"), (tmpl, "executable template"),
                            ("dot_local/lib/private_dev-podman/devpod/cli.py", "launcher"),
