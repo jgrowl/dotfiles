@@ -242,3 +242,35 @@ permissions limit the damage, and pushing remains an owner decision for
 agents (CONTAINER.md), not something the launcher can enforce. `dev review`
 stays for unpublished and sensitive changes.
 
+## D14. Live workspaces (2027-01-01)
+
+**Decision.** `projects.toml` may set `workspace = "live"` (with
+`mounts = "project"`): the project's registered workspace is its original
+directory, mounted read/write at the same path, instead of an independent
+checkout. It is fixed at init (registry `live`), like `storage`.
+`live_git = "readonly"` (default) binds the top-level `.git` read-only over
+it, verified in the container before any session; `"readwrite"` leaves it
+writable. Nothing is copied, checkpointed or reviewed: `review`, `diff`,
+`export`, `backup`, `restore` and `reinit` refuse live projects. The build
+directory stays separate. Sources that are or contain `$HOME` or a protected
+home location, overlap the launcher's files or lie on a drive, and
+repositories whose `.git` is not a directory, are refused.
+
+**Reason.** The owner wants to work on some projects without maintaining a
+second copy, while keeping the copy model for locked-down work (Mnemosyne,
+the dotfiles).
+
+**Consequences.** The container's writes reach the host unreviewed; the
+host runs them when it builds, tests, opens a shell in or commits the
+directory. A read-only `.git` removes the silent paths through Git's own
+configuration and hooks (`core.fsmonitor` runs on every prompt's `git
+status`), but not work-tree-relative hooks paths, nested repositories a
+container creates, build scripts or `.envrc`. Live mode is for work the
+owner drives or supervises; copy mode stays the default, and the only mode
+that keeps unattended agents' changes away from the host until reviewed.
+
+**Rules out.** Switching a registered project between modes in place
+(register anew); per-session live/copy selection (each mode needs its own
+container and mounts); live sources on the drives (whole-drive containers
+could change them).
+

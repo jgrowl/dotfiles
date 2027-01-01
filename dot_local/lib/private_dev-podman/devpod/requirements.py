@@ -70,11 +70,12 @@ def descriptor_location(cfg, rec, where):
     if where == "source":
         return rec["source"], desc.FILENAME, os.path.join(rec["source"], desc.FILENAME)
     ws = rec["workspace"]
-    root = rec.get("storage_root") or "/mnt/code"
+    # A live workspace is the original directory: read beneath / (no symlinks).
+    root = "" if rec.get("live") else (rec.get("storage_root") or "/mnt/code")
     if not ws.startswith(root + "/"):
         raise DevError(f"workspace {ws} is not on {root}")
     rel = ws[len(root) + 1:] + "/" + desc.FILENAME
-    return root, rel, os.path.join(ws, desc.FILENAME)
+    return root or "/", rel, os.path.join(ws, desc.FILENAME)
 
 
 def read_descriptor(cfg, rec, catalog, where="workspace"):

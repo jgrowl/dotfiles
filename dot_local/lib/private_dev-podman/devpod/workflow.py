@@ -37,6 +37,18 @@ def storage_root(rec):
     return rec.get("storage_root") or "/mnt/code"
 
 
+def is_live(rec):
+    """A live project's workspace is its original directory (workspace = "live",
+    fixed at init): nothing is copied, checkpointed, reviewed or restored."""
+    return bool(rec.get("live"))
+
+
+def require_copy(rec, what):
+    if is_live(rec):
+        raise DevError(f"{what} needs an independent checkout; {rec['id']} is a live project: it works in the "
+                       f"original {rec['source']} directly, whose own Git history is the record")
+
+
 def _code_rel(cfg, path, root="/mnt/code"):
     if not path.startswith(root + "/"):
         raise DevError(f"{path} is not on {root}")
@@ -222,7 +234,10 @@ def init_project(cfg, reg, root, plain=False, alias=None, yes=False, force=False
     require_drives(cfg)
     from .projects import ProjectSettings
     probe_rec = {"id": pid, "aliases": [alias] if alias else []}
-    protected = ProjectSettings(cfg).storage(probe_rec) == "protected"
+    settings = ProjectSettings(cfg)
+    protected = settings.storage(probe_rec) == "protected"
+    if settings.workspace(probe_rec) == "live":
+        return _init_live(cfg, reg, source, pid, plain, alias, protected, settings.live_git(probe_rec), yes)
     with reg.project_lock(pid):
         existing = reg.get(pid)
         if existing and existing.get("state") == "ready":
@@ -296,6 +311,61 @@ def init_project(cfg, reg, root, plain=False, alias=None, yes=False, force=False
         return rec
 
 
+def _init_live(cfg, reg, source, pid, plain, alias, protected, live_git, yes):
+    """Register a live project: its workspace is the original directory,
+    mounted read/write at the same path (decision D14). Nothing is read from
+    the directory beyond path checks, and nothing is copied."""
+    from .environment import dir_identity
+    from .projects import _inside, _sensitive
+    if reg.get(pid):
+        raise DevError(f"{source} is already registered as {pid} with an independent checkout (perhaps an "
+                       "unfinished initialization); a project's workspace mode is fixed when it is registered")
+    for s in _sensitive(cfg.home):
+        if _inside(source, s) or _inside(s, source):
+            raise DevError(f"refusing to mount {source} live: it is, or contains, a protected location ({s})")
+    dir_identity(source, "/")
+    if not plain:
+        try:
+            st = os.lstat(os.path.join(source, ".git"))
+        except FileNotFoundError:
+            st = None
+        if st is None or not stat.S_ISDIR(st.st_mode):
+            raise DevError(f"{source}/.git is not a directory (a linked work tree or a submodule?); a live "
+                           "project mounts the repository's own .git, which must be inside the directory")
+    sroot = cfg.protected_root if protected else "/mnt/code"
+    build_dir = f"{sroot}/build/{pid}" if protected else f"{cfg.build_root}/{pid}"
+    git_note = "" if plain else (" .git is read-only inside (commit on the host)." if live_git == "readonly"
+                                 else " .git is read/write inside, including its config and hooks.")
+    print(f"\nLive workspace: {source}\n  mounted read/write in the container at the same path; nothing is "
+          f"copied or checkpointed.{git_note}\n  Build outputs: {build_dir}\n"
+          "  Whatever the container writes there is run by the host when you build, test, commit or open it\n"
+          "  there (hooks, build scripts, .envrc, nested repositories): treat it as code you wrote yourself.\n",
+          file=sys.stderr)
+    if not yes:
+        if not sys.stdin.isatty():
+            raise DevError("first launch needs confirmation; rerun interactively or with --yes")
+        if not confirm("Register this directory as a live workspace?", default=False):
+            raise DevError("cancelled; nothing was created")
+    with reg.project_lock(pid):
+        with reg.lock():
+            if reg.get(pid):
+                raise DevError(f"{pid} was registered concurrently; retry")
+            rec = {"id": pid, "aliases": [], "source": source, "kind": "plain" if plain else "git",
+                   "workspace": source, "build_dir": build_dir, "live": True,
+                   "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "state": "ready", "ports": []}
+            if protected:
+                rec["storage_root"] = sroot
+            if alias:
+                other = reg.by_alias(alias)
+                if other:
+                    raise DevError(f"alias {alias!r} already belongs to {other['id']}")
+                rec["aliases"].append(alias)
+            reg.save(rec)
+    require_storage(cfg, rec)
+    info(f"registered {source} as a live workspace")
+    return rec
+
+
 def seed_checkout(cfg, store, rec, baseline, ws_rel, marker, staging=None, on_verified=None):
     """Materialize a baseline at /mnt/code/<ws_rel> (which must not exist):
     build it in a private staging sibling, verify it against the baseline,
@@ -353,6 +423,7 @@ def checkpoint(cfg, reg, rec, kind, patches=False, quiet=False, force=False):
 
     force: publish a checkpoint of this kind even when nothing changed (a
     named recovery point such as 'pre-reinit'; unchanged files cost nothing)."""
+    require_copy(rec, "a checkpoint")
     require_drives(cfg)
     store = Store(cfg, rec["id"])
     store.ensure()

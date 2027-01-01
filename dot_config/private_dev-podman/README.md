@@ -143,10 +143,58 @@ starts containers).
 | `/mnt/code/build/<id>/` | build outputs (`target` links point here) | container-writable, disposable |
 | `/mnt/data/` | datasets, app state, databases, imports and exports | container-writable |
 
-Nothing under `$HOME` is mounted into any container. Containers see only
-the two drives (read/write at the same paths), or with `mounts = "project"`
-only their checkout and build directory, plus their own home volume and
-in-memory `/tmp`.
+Nothing under `$HOME` is mounted into any container, except a live
+project's own directory (below). Containers see only the two drives
+(read/write at the same paths), or with `mounts = "project"` only their
+checkout and build directory, plus their own home volume and in-memory
+`/tmp`.
+
+## Live workspaces
+
+By default a project gets an independent checkout: a copy, checkpointed,
+reviewed with `dev diff`/`dev review`, and the original is never touched.
+A live project instead works in the original directory itself, so there is
+one set of files:
+
+```toml
+[projects.myproj]
+mounts = "project"       # required
+workspace = "live"       # default "copy"; fixed when the project is registered
+live_git = "readonly"    # default; "readwrite" also lets the container commit
+```
+
+Add the entry first, then register with its alias: `dev --yes init --root
+~/Code/myproj --alias myproj` (or `dev init --alias myproj` in the
+directory). The mode is fixed at registration, like `storage`: an existing
+copy project cannot be switched in place.
+
+* The directory is mounted read/write at its own path; the build directory
+  (`/mnt/code/build/<id>`, or protected storage) stays separate, so host and
+  container builds do not share `target`. Image, profiles, network, home
+  volume, Git identity and GitHub credential work as for any project.
+* `live_git = "readonly"` (default) mounts the repository's top-level `.git`
+  read-only over it: the container can read history, diff and blame, but
+  cannot commit, stage, fetch, switch branches, or change config and hooks.
+  Commit on the host. `"readwrite"` lets the container (and Claude in it)
+  commit; a change of `live_git` applies after `dev stop`.
+* There are no checkpoints, and `dev review`, `diff`, `export`, `backup`,
+  `restore` and `reinit` refuse: the original's Git history is the record.
+  A deletion inside is a deletion in your working tree.
+* Every file in the directory is visible inside, untracked ones included
+  (`import_untracked` does not apply). Refused: `$HOME` or a directory
+  containing it, anything overlapping `~/.config`, `~/.ssh` and the other
+  protected locations, the launcher's files, the drives, and repositories
+  whose `.git` is a file (linked work trees).
+
+What it gives up: the copy exists so that nothing the container writes runs
+on the host before you look at it. In a live directory it does: build
+scripts and `build.rs`, `justfile`, `.envrc`, tests, a nested repository
+planted in a subdirectory (your prompt runs `git status` there), and hooks
+when the repository's `core.hooksPath` points into the work tree. With
+`live_git = "readwrite"`, also `.git/config` (`core.fsmonitor` runs on every
+`git status`) and `.git/hooks`. Use live projects for work you drive or
+supervise; keep copy projects for unattended agents and for anything whose
+files the host runs with privileges (the dotfiles repository).
 
 ## What the drives expose
 

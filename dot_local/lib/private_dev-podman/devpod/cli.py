@@ -19,7 +19,7 @@ from .registry import Registry, find_git_root
 from .session import live_sessions, resolve, run_session, stop, workspace_present
 from .store import Store
 from .util import DevError, alert, atomic_write, clean, human_bytes, info, read_json, warn
-from .workflow import export_review, init_project, original_diff, render_diff, restore, \
+from .workflow import export_review, init_project, is_live, original_diff, render_diff, require_copy, restore, \
     verify_checkpoint, checkpoint
 
 COMMANDS = {"edit", "claude", "shell", "run", "status", "diff", "export", "backup", "restore", "doctor", "rebuild",
@@ -116,8 +116,20 @@ def cmd_status(cfg, reg, rec):
     names = store.list()
     aliases = ", ".join(rec.get("aliases", [])) or "none (`dev alias NAME`)"
     print(f"project     {rec['id']}  (aliases: {aliases})")
-    print(f"source      {rec['source']}  (original; never modified)")
+    live = is_live(rec)
+    if live:
+        from .projects import ProjectSettings
+        try:
+            git = ProjectSettings(cfg).live_git(rec)
+        except DevError:
+            git = "?"
+        print(f"source      {rec['source']}  (LIVE: mounted read/write in the container"
+              + ("" if rec.get("kind") == "plain" else f"; .git {git}") + "; no checkpoints)")
+    else:
+        print(f"source      {rec['source']}  (original; never modified)")
     try:
+        if live:
+            raise KeyError("live")
         baseline = store.load(rec["baseline"])
         changed = git_fingerprint(rec["source"], baseline) != rec.get("source_fingerprint")
         print("            " + ("Git metadata changed since import: review with `dev diff --original`"
@@ -126,8 +138,11 @@ def cmd_status(cfg, reg, rec):
         baseline = None
     present = workspace_present(rec)
     name = (rec.get("aliases") or [rec["id"]])[0]
-    print(f"checkout    {rec['workspace']}  [" + ("present" if present else
-          f"MISSING: restore with `dev restore {name} --checkpoint latest {rec['workspace']}`") + "]")
+    if not live:
+        print(f"checkout    {rec['workspace']}  [" + ("present" if present else
+              f"MISSING: restore with `dev restore {name} --checkpoint latest {rec['workspace']}`") + "]")
+    elif not present:
+        print(f"source      MISSING: {rec['workspace']} (a live project is registered at this path)")
     print(f"build dir   {rec['build_dir']}")
     st = podman.container_state(rec["id"])
     if st:
@@ -140,7 +155,7 @@ def cmd_status(cfg, reg, rec):
         limit, src, mounts = describe(cfg, rec)
         from .projects import ProjectSettings
         ps = ProjectSettings(cfg)
-        want = settings_label(limit, mounts, (*ps.mount_scope(rec), *ps.data_paths(rec)))
+        want = settings_label(limit, mounts, ps.label_scope(rec))
         stale = st and st["running"] and st["labels"].get("devpod.settings") != want
         print(f"memory      {human_bytes(limit) if limit else 'no limit'} ({src})"
               + ("  [running container differs: applies after `dev stop`]" if stale else ""))
@@ -166,6 +181,8 @@ def cmd_status(cfg, reg, rec):
                  if st and st["running"] and st["labels"].get("devpod.git") != pg.label else ""))
     except DevError as e:
         print(f"memory      configuration error: {e}")
+    if live:
+        return
     print(f"baseline    {rec.get('baseline')}")
     from .reinit import check_journal
     check_journal(rec, sys.stdout)
@@ -354,8 +371,11 @@ def cmd_doctor(cfg, reg, rec, network=True):
 
 def container_checks(cfg, rec, r):
     store = Store(cfg, rec["id"])
-    r.add("PASS" if workspace_present(rec) else "FAIL", f"checkout {rec['workspace']}")
-    if rec.get("last_checkpoint_error"):
+    live = is_live(rec)
+    r.add("PASS" if workspace_present(rec) else "FAIL", f"{'live directory' if live else 'checkout'} {rec['workspace']}")
+    if live:
+        r.add("INFO", "checkpoints", "none: a live project works in the original directory")
+    elif rec.get("last_checkpoint_error"):
         r.add("FAIL", "last checkpoint", clean(rec["last_checkpoint_error"]))
     else:
         r.add("PASS", "last checkpoint", f"{rec.get('last_checkpoint')} ({len(store.list())} kept, {human_bytes(store.usage())})")
@@ -379,8 +399,19 @@ def container_checks(cfg, rec, r):
         ro_cfg = []
         r.add("FAIL", "projects.toml", str(e))
     from .gitcfg import GIT_DIR_IN_CONTAINER, host_dir
-    allowed_ro = {(s_, t_) for s_, t_ in ro_cfg} | {(host_dir(cfg, rec), GIT_DIR_IN_CONTAINER)}
     from .projects import ProjectSettings
+    allowed_ro = {(s_, t_) for s_, t_ in ro_cfg} | {(host_dir(cfg, rec), GIT_DIR_IN_CONTAINER)}
+    if live:
+        from .environment import live_git_bind
+        try:
+            gb = live_git_bind(rec, ProjectSettings(cfg))
+        except DevError as e:
+            gb = None
+            r.add("FAIL", "live .git", str(e))
+        if gb:
+            allowed_ro.add((gb[0], gb[0]))
+            r.add("PASS" if any(m.get("Destination") == gb[0] and not m.get("RW") for m in mounts) else "FAIL",
+                  "live .git mounted read-only", gb[0])
     scope, data = ProjectSettings(cfg).mount_scope(rec)
     rw_allowed = set(cfg.drive_paths) if scope == "drives" else \
         {rec["workspace"], rec["build_dir"], *(["/mnt/data"] if data else []), *ProjectSettings(cfg).data_paths(rec)}
@@ -404,7 +435,8 @@ def container_checks(cfg, rec, r):
                   else "WARN", f"propagation of {m.get('Destination')}", m.get("Propagation") or "private")
     script = ("set -u; id -u; grep -E '^(CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/self/status | tr '\\n' ' '; echo; "
               "for p in " + " ".join(sorted({os.path.join(cfg.home, '.ssh'), '/run/user', '/var/run/docker.sock',
-                                             f'/run/user/{os.getuid()}/podman', rec['source']})) +
+                                             f'/run/user/{os.getuid()}/podman',
+                                             *([] if live else [rec['source']])})) +
               "; do [ -e \"$p\" ] && echo \"VISIBLE $p\"; done; "
               # The host home path exists inside only as the empty directories
               # leading to a protected project's own mounts.
@@ -431,7 +463,7 @@ def container_checks(cfg, rec, r):
         stray = [e for e in entries if not (ws.startswith(e + "/") or bd.startswith(e + "/") or e in (ws, bd))]
         if not chain or stray:
             vis.append(f"VISIBLE {cfg.home}" + (f" ({', '.join(stray[:5])})" if stray else ""))
-    r.add("PASS" if not vis else "FAIL", "host home, original source, sockets not visible"
+    r.add("PASS" if not vis else "FAIL", "host home, " + ("" if live else "original source, ") + "sockets not visible"
           + (" (home path: only the directories leading to this project's mounts)" if "HOMEDIR" in out and not vis else ""),
           ", ".join(vis))
     env = [line for line in out if line.startswith("ENV ")]
@@ -700,6 +732,7 @@ def main(argv=None):
                 (("--discard-unique",), {"action": "store_true", "help": "with --yes: discard work the original lacks"}),
                 (("--yes-full",), {"action": "store_true", "help": "with --yes --full: confirm deleting the home"}),
                 (("--force",), {"action": "store_true", "help": "import despite unsupported repository states"})])
+            require_copy(rec, "`dev reinit`")
             return reinit_run(cfg, reg, rec, full=rns.full, yes=rns.yes or ns.yes, discard_unique=rns.discard_unique,
                               yes_full=rns.yes_full, dry_run=rns.dry_run, force=rns.force)
         if cmd == "list":
@@ -748,6 +781,7 @@ def main(argv=None):
         if cmd == "review":
             from .review import run as review_run
             rec, _, _ = project_arg(cfg, reg, rest, "review")
+            require_copy(rec, "`dev review`")
             review_run(cfg, reg, rec, sys.stdout)
             return 0
         if cmd == "doctor":
@@ -775,6 +809,7 @@ def main(argv=None):
             rec, _, bns = project_arg(cfg, reg, rest, "backup", extra=[
                 (("--list",), {"action": "store_true"}),
                 (("--verify",), {"nargs": "?", "const": "latest", "metavar": "CHECKPOINT"})])
+            require_copy(rec, "`dev backup`")
             store = Store(cfg, rec["id"])
             if bns.list:
                 for n in store.list():
@@ -793,6 +828,7 @@ def main(argv=None):
                 (("--stat",), {"action": "store_true"}),
                 (("--original",), {"action": "store_true", "help": "what changed in the original since import"}),
                 (("--no-checkpoint",), {"action": "store_true", "help": "compare the last checkpoint only"})])
+            require_copy(rec, "`dev diff`")
             store = Store(cfg, rec["id"])
             out = io.StringIO()
             if dns.original:
@@ -808,6 +844,7 @@ def main(argv=None):
             return 0
         if cmd == "export":
             rec, _, _ = project_arg(cfg, reg, rest, "export")
+            require_copy(rec, "`dev export`")
             dest, n = export_review(cfg, reg, rec)
             info(f"export of {n} changed repositories written to {dest} (start with SUMMARY.md)")
             return 0
@@ -820,6 +857,7 @@ def main(argv=None):
                 raise DevError("usage: dev restore [PROJECT] [--checkpoint N] DEST")
             project = rns.args[0] if len(rns.args) == 2 else None
             rec, _ = resolve(cfg, reg, project, init_ok=False, any_state=True)
+            require_copy(rec, "`dev restore`")
             final = restore(cfg, reg, rec, rns.checkpoint, rns.args[-1])
             info(f"restored into {final}. It is a new, independent copy; nothing else was changed.")
             return 0

@@ -41,6 +41,13 @@ review_sensitive = [           # flagged first by `dev review`
 # memory = "24g"
 # profiles = ["rust", "wasm", "web", "browsers", "fonts", "python-xml"]
 
+# A project worked on live, in its original directory (README.md, "Live
+# workspaces"); add this before `dev init --alias myapp`:
+# [projects.myapp]
+# mounts = "project"
+# workspace = "live"
+# live_git = "readonly"        # or "readwrite" to commit from the container
+
 # A small Rust project with no access to the data drive:
 # [projects.myproj]
 # mounts = "project"

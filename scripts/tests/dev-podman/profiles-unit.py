@@ -358,6 +358,70 @@ def main():
     write(os.path.join(paths["cfg"], "projects.toml"), '[projects.unit]\ndata_paths = ["/mnt/data/datasets"]\n')
     ok, msg = raises(ProjectSettings, cfg, contains="needs mounts")
     check("data_paths without project mounts rejected", ok, msg)
+    # -- live workspaces (decision D14) -------------------------------------------
+    for bad, needle in (('workspace = "shared"\nmounts = "project"', "workspace must be"),
+                        ('workspace = "live"', 'needs mounts = "project"'),
+                        ('mounts = "project"\nlive_git = "readonly"', "live_git must be"),
+                        ('workspace = "live"\nmounts = "project"\nlive_git = "yes"', "live_git must be"),
+                        ('workspace = "live"\nmounts = "project"\nimport_untracked = false', "does not apply")):
+        write(os.path.join(paths["cfg"], "projects.toml"), f"[projects.unit]\n{bad}\n")
+        ok, msg = raises(ProjectSettings, cfg, contains=needle)
+        check(f"live settings rejected: {bad!r}", ok, msg)
+    from devpod import environment as envmod
+    from devpod.workflow import _init_live, require_copy
+    from devpod.registry import Registry
+    lreg = Registry(cfg)
+    lsrc = os.path.join(T, "live-src")
+    os.makedirs(os.path.join(lsrc, ".git"))
+    lbuild_root = os.path.join(T, "live-store")
+    os.makedirs(os.path.join(lbuild_root, "build", "b"))
+    write(os.path.join(paths["cfg"], "projects.toml"), '[projects.livep]\nworkspace = "live"\nmounts = "project"\n')
+    ls = ProjectSettings(cfg)
+    probe = {"id": "x", "aliases": ["livep"]}
+    check("live workspace accepted; .git read-only by default",
+          ls.workspace(probe) == "live" and ls.live_git(probe) == "readonly" and ls.workspace(rec) == "copy")
+    lrec = _init_live(cfg, lreg, lsrc, "live-src-0000dddd", False, "livep", False, "readonly", True)
+    check("live registration: the workspace is the original, ready, nothing seeded",
+          lrec["workspace"] == lsrc and lrec["live"] and lrec["state"] == "ready" and "baseline" not in lrec
+          and lreg.get("live-src-0000dddd")["workspace"] == lsrc, lrec)
+    ok, msg = raises(_init_live, cfg, lreg, lsrc, "live-src-0000dddd", False, None, False, "readonly", True,
+                     contains="already registered")
+    check("live registration refuses an already registered project", ok, msg)
+    ok, msg = raises(require_copy, lrec, "`dev review`", contains="live project")
+    check("copy-only commands refuse a live project", ok, msg)
+    anchor, rel, _ = reqs.descriptor_location(cfg, lrec, "workspace")
+    check("a live project's descriptor is read beneath / without symlinks",
+          anchor == "/" and "/" + rel == os.path.join(lsrc, ".devpod.toml"), (anchor, rel))
+    ok, msg = raises(_init_live, cfg, lreg, os.path.join(srcenv.HOME, ".config", "x"), "cfgx-0000eeee", False, None,
+                     False, "readonly", True, contains="protected location")
+    check("a live source inside a protected home location is refused", ok, msg)
+    wt = os.path.join(T, "live-worktree")
+    write(os.path.join(wt, ".git"), "gitdir: /elsewhere\n")
+    ok, msg = raises(_init_live, cfg, lreg, wt, "wt-0000ffff", False, None, False, "readonly", True,
+                     contains="not a directory")
+    check("a live source whose .git is a file (linked work tree) is refused", ok, msg)
+    os.symlink(lsrc, os.path.join(T, "live-link"))
+    ok, msg = raises(envmod.dir_identity, os.path.join(T, "live-link"), "/", contains="symlink")
+    check("a live workspace reached through a symlink is refused", ok, msg)
+    brec = dict(lrec, build_dir=os.path.join(lbuild_root, "build", "b"), storage_root=lbuild_root)
+    scope, _, binds = envmod.bind_plan(cfg, brec, ls)
+    check("live bind plan: the original and the build dir, identities checked",
+          scope == "project" and [b for b, _ in binds] == [lsrc, brec["build_dir"]] and all(i for _, i in binds), binds)
+    gb = envmod.live_git_bind(brec, ls)
+    check("live .git is a checked read-only bind by default", gb and gb[0] == os.path.join(lsrc, ".git") and gb[1])
+    check("a plain live directory has no .git bind", envmod.live_git_bind(dict(brec, kind="plain"), ls) is None)
+    ro_label = ls.label_scope(brec)
+    write(os.path.join(paths["cfg"], "projects.toml"),
+          '[projects.livep]\nworkspace = "live"\nmounts = "project"\nlive_git = "readwrite"\n')
+    ls2 = ProjectSettings(cfg)
+    check("live_git = readwrite: no read-only .git bind", envmod.live_git_bind(brec, ls2) is None)
+    check("changing live_git changes the container settings label", ls2.label_scope(brec) != ro_label)
+    check("copy projects' settings label is unchanged by the live keys",
+          ls2.label_scope(rec) == (*ls2.mount_scope(rec), *ls2.data_paths(rec)))
+    write(os.path.join(paths["cfg"], "projects.toml"), "")
+    ok, msg = raises(envmod.bind_plan, cfg, brec, ProjectSettings(cfg), contains="live project")
+    check("a live project whose host entry lost mounts = project does not start", ok, msg)
+    os.unlink(lreg._path("live-src-0000dddd"))
     from devpod.registry import Registry
     wreg = Registry(cfg)
     inside_root = os.path.join(cfg.source_roots[0], "org", "proj")

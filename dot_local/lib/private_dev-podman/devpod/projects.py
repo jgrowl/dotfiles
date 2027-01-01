@@ -40,6 +40,12 @@ never set them):
     data_paths = ["/mnt/data/datasets"]   # or instead: just these directories below
                                    # /mnt/data, read/write at the same paths
     import_untracked = false       # leave untracked files out of the import
+    workspace = "live"             # "copy" (default): an independent checkout,
+                                   # checkpointed and reviewed; "live": the
+                                   # original directory itself, mounted read/write
+                                   # (needs mounts = "project"; fixed at init)
+    live_git = "readwrite"         # live only: the top-level .git is mounted
+                                   # "readonly" (default) or "readwrite"
     review_sensitive = ["dot_local/lib/**"]   # extra paths `dev review` flags
     git_identity = "work"          # a [git.identities.NAME] for commits (gitcfg.py)
     github_credential = "work"     # a [github.credentials.NAME] (gitcfg.py)
@@ -60,7 +66,8 @@ SIZE_RE = re.compile(r"^([0-9]+)([kmg]?)$", re.I)
 TARGET_RE = re.compile(r"^/mnt/ro(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){1,4}$")
 MIN_MEMORY = 2 << 30
 KEYS = {"memory", "readonly_mounts", "profiles", "versions", "implicit", "permitted", "mounts", "data_drive",
-        "import_untracked", "review_sensitive", "storage", "data_paths", "git_identity", "github_credential"}
+        "import_untracked", "review_sensitive", "storage", "data_paths", "git_identity", "github_credential",
+        "workspace", "live_git"}
 PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 GLOB_RE = re.compile(r"^[A-Za-z0-9._*?/\[\]-]{1,200}$")
 
@@ -153,6 +160,15 @@ class ProjectSettings:
                 for b in dp:
                     if a != b and b.startswith(a + "/"):
                         raise DevError(f"{where}: data_paths {a} and {b} overlap")
+        if e.get("workspace", "copy") not in ("copy", "live"):
+            raise DevError(f"{where}: workspace must be \"copy\" or \"live\"")
+        if e.get("workspace") == "live" and e.get("mounts") != "project":
+            raise DevError(f"{where}: workspace = \"live\" needs mounts = \"project\"")
+        if "live_git" in e and (e.get("workspace") != "live" or e["live_git"] not in ("readonly", "readwrite")):
+            raise DevError(f"{where}: live_git must be \"readonly\" or \"readwrite\", with workspace = \"live\"")
+        if e.get("workspace") == "live" and "import_untracked" in e:
+            raise DevError(f"{where}: import_untracked does not apply to workspace = \"live\" (nothing is "
+                           "imported; every file in the original is visible)")
         if e.get("data_drive") and e.get("mounts", "drives") != "project":
             raise DevError(f"{where}: data_drive applies only with mounts = \"project\" (\"drives\" mounts both)")
         if "review_sensitive" in e and (not isinstance(e["review_sensitive"], list)
@@ -168,6 +184,21 @@ class ProjectSettings:
     def storage(self, rec):
         _, e = self.entry(rec)
         return e.get("storage", "drives")
+
+    def workspace(self, rec):
+        """"copy" or "live" as the policy asks; a registered project's record
+        (rec["live"]) is what counts, since the mode is fixed at init."""
+        _, e = self.entry(rec)
+        return e.get("workspace", "copy")
+
+    def live_git(self, rec):
+        _, e = self.entry(rec)
+        return e.get("live_git", "readonly")
+
+    def label_scope(self, rec):
+        """What settings_label records besides memory and read-only mounts."""
+        scope = (*self.mount_scope(rec), *self.data_paths(rec))
+        return (*scope, f"live_git={self.live_git(rec)}") if rec.get("live") else scope
 
     def data_paths(self, rec):
         _, e = self.entry(rec)

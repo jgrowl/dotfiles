@@ -119,9 +119,9 @@ def select(cfg, reg, rec, interactive=False, build=True, quiet=False):
 def dir_identity(path, anchor="/mnt/code"):
     """(st_dev, st_ino) of a directory below anchor, reached without
     following symlinks in any component. Raises DevError otherwise."""
-    if not (path == anchor or path.startswith(anchor + "/")):
+    if not (path == anchor or path.startswith(anchor.rstrip("/") + "/")):
         raise DevError(f"{path} is not below {anchor}")
-    parts = [p for p in path[len(anchor):].split("/") if p]
+    parts = [p for p in path[len(anchor.rstrip("/")):].split("/") if p]
     if any(p in (".", "..") for p in parts):
         raise DevError(f"unsafe path {path}")
     fds = [os.open(anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)]
@@ -148,11 +148,15 @@ def bind_plan(cfg, rec, settings=None):
     and build directory, plus /mnt/data when data_drive is set."""
     settings = settings or ProjectSettings(cfg)
     scope, data = settings.mount_scope(rec)
+    from .workflow import is_live, storage_root
+    if is_live(rec) and scope != "project":
+        raise DevError(f"{rec['id']} is a live project, which needs mounts = \"project\" in its projects.toml "
+                       "entry; nothing was started")
     if scope == "drives":
         return scope, data, [(d, None) for d in cfg.drive_paths]
-    from .workflow import storage_root
     root = storage_root(rec)
-    binds = [(rec["workspace"], dir_identity(rec["workspace"], root)),
+    # A live workspace is the original directory, checked from / down.
+    binds = [(rec["workspace"], dir_identity(rec["workspace"], "/" if is_live(rec) else root)),
              (rec["build_dir"], dir_identity(rec["build_dir"], root))]
     if data:
         binds.append(("/mnt/data", None))
@@ -161,9 +165,20 @@ def bind_plan(cfg, rec, settings=None):
     return scope, data, binds
 
 
-def verify_binds(pid, binds):
+def live_git_bind(rec, settings):
+    """(path, identity) of a live Git project's .git when host policy keeps it
+    read-only inside (live_git = "readonly", the default), else None."""
+    from .workflow import is_live
+    if not is_live(rec) or rec.get("kind") == "plain" or settings.live_git(rec) != "readonly":
+        return None
+    path = os.path.join(rec["workspace"], ".git")
+    return path, dir_identity(path, "/")
+
+
+def verify_binds(pid, binds, readonly=()):
     """After start: each checked bind inside the container must be the very
-    directory checked on the host. Returns a list of problems."""
+    directory checked on the host, and each path in readonly a read-only
+    mount. Returns a list of problems."""
     checked = [(p, ident) for p, ident in binds if ident]
     if not checked:
         return []
@@ -181,4 +196,10 @@ def verify_binds(pid, binds):
     for m in (p2.stdout or b"").decode(errors="replace").split():
         if m not in want:
             problems.append(f"unexpected mount {m}")
+    for path in readonly:
+        p3 = podman.exec_capture(pid, ["/bin/sh", "-c", "awk -v p=\"$1\" '$5 == p {print $6}' /proc/self/mountinfo",
+                                       "sh", path], timeout=30)
+        opts = (p3.stdout or b"").decode(errors="replace").split()
+        if not opts or opts[-1].split(",")[0] != "ro":
+            problems.append(f"{path}: not mounted read-only ({' '.join(opts) or 'no mount'})")
     return problems

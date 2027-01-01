@@ -28,7 +28,9 @@ in the dotfiles repository, `docs/dev-podman/decisions.md`.
   opened without following symlinks and parsed as data.
 * Nothing under `$HOME` is mounted into a project container. The launcher,
   its configuration, the registry, approvals, checkpoints and the originals
-  are invisible inside.
+  are invisible inside. The one exception is opt-in host policy: a live
+  project (`workspace = "live"`, decision D14) mounts its own original
+  directory, which is then as untrusted as a checkout.
 * Image builds use only trusted files from `~/.config/dev-podman` and a
   filtered copy of the deployed `~/.config/nvim`; a project cannot add build
   steps, packages, URLs or files. Builds have ordinary network access (as
@@ -266,6 +268,18 @@ checkout and build directory under `[storage] protected_root`
 (`~/.local/share/dev-podman/protected`, 0700, off the drives), which no
 container mounts whole: isolation in both directions. It is fixed at init
 (registry `storage_root`).
+
+`workspace = "live"` (with `mounts = "project"`, fixed at init; decision
+D14) mounts the original directory instead of a checkout, at its own path,
+checked from `/` down without symlinks and by identity after start like the
+other binds. With `live_git = "readonly"` (default) its top-level `.git` is
+a read-only bind over it, verified read-only in the container's mountinfo
+before any session runs. Live projects have no baseline or checkpoints;
+`review`, `diff`, `export`, `backup`, `restore` and `reinit` refuse them.
+The host treats a live directory like a checkout: the descriptor is read
+beneath `/` as bytes without following symlinks, and the launcher parses
+nothing else in it. README.md, "Live workspaces", lists what the host may
+run from it.
 
 ## Developing the dotfiles safely
 

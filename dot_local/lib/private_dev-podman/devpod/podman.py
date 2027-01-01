@@ -269,7 +269,7 @@ def container_state(pid):
 
 def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_aliases=(), memory=None,
                       ro_mounts=(), settings_label="", image=None, binds=None, labels=None, git_dir=None,
-                      git_env=None):
+                      git_env=None, ro_binds=()):
     """memory: limit in bytes (swap is not added on top) or None.
     ro_mounts: validated [(host path, target below /mnt/ro)] (devpod.projects).
     image: the project's image (default: the legacy container.image).
@@ -309,6 +309,11 @@ def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_alia
         argv += ["--label", f"{k}={v}"]
     for path in (binds if binds is not None else [d.path for d in drives]):
         argv += ["-v", f"{path}:{path}:rw,bind,private,nosuid,nodev"]
+    # Read-only over a read/write bind above (a live project's .git); Podman
+    # mounts parents before children.
+    for path in ro_binds:
+        argv += ["--mount", f"type=bind,source={path},destination={path},ro=true,bind-propagation=rprivate,"
+                            "nosuid,nodev"]
     env = {
         "HOME": "/home/dev", "USER": "dev", "LANG": "en_GB.UTF-8",
         "TERM": os.environ.get("TERM", "xterm-256color"),
