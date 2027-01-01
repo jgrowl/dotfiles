@@ -432,6 +432,19 @@ environment inside (login shell, toolchains, lxml, fonts, the three browser
 engines, CodeCompanion, `dev doctor`). Extra per-project checks go in the
 machine-local `~/.config/dev-podman/switch-checks/<alias>.sh`.
 
+Switching to a profile environment: set `DEVPOD_SWITCH_EXPECT_IMAGE` to the
+tag `dev image myproj` names. Switching from both drives to
+`mounts = "project"` at the same time is an intended mount change; declare
+it, and the new mounts must then be *exactly* the home volume, the checkout,
+the build directory and the declared data paths, all read/write (every other
+container setting is still compared):
+
+```sh
+DEVPOD_SWITCH_EXPECT_IMAGE=localhost/devpod-env:<id> DEVPOD_SWITCH_EXPECT_SCOPE=project \
+DEVPOD_SWITCH_EXPECT_DATA=/mnt/data/datasets \
+  scripts/tests/dev-podman/project-switch.py myproj switch /tmp/myproj-pre.json
+```
+
 ### Login shells
 
 `/etc/profile.d/zz-dev-podman.sh` (`image/dev-podman/profile.sh`) is POSIX

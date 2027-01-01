@@ -12,6 +12,14 @@ For a switch to a profile environment, set DEVPOD_SWITCH_EXPECT_IMAGE to the
 tag `dev image PROJECT` names (default: the legacy localhost/devpod:latest);
 the devpod.env/profiles/scope labels are then reported, not compared.
 
+For a switch that intentionally narrows the mounts to `mounts = "project"`,
+set DEVPOD_SWITCH_EXPECT_SCOPE=project and DEVPOD_SWITCH_EXPECT_DATA to the
+project's `data_paths` (comma-separated, may be empty). The new container's
+mounts must then be exactly its home volume, checkout, build directory and
+those data paths, all read/write, and its scope label "project"; the
+devpod.settings label (which encodes the scope) is reported, not compared.
+Every other container setting is still compared.
+
 Containers are removed when they stop, so take a snapshot while the old
 container still runs (a session open) and pass it to `switch`: its
 container configuration is the reference for the new container.
@@ -195,7 +203,13 @@ def container_config(pid):
     if r.returncode != 0:
         return None
     c = json.loads(r.stdout)[0]
-    hc, lab = c["HostConfig"], c["Config"].get("Labels") or {}
+    hc, lab = c["HostConfig"], dict(c["Config"].get("Labels") or {})
+    # Labels a container inherits from its image (a profile environment's
+    # identity metadata) describe the image, not the container's settings.
+    img = sh([PODMAN, "image", "inspect", "--format", "{{json .Labels}}", c["Image"]])
+    for k, v in (json.loads(img.stdout or b"null") or {}).items() if img.returncode == 0 else ():
+        if lab.get(k) == v:
+            del lab[k]
     return {"image": c["Image"][:12],
             "mounts": sorted(f"{m['Type']}:{m.get('Name') or m['Source']}->{m['Destination']}:{'rw' if m['RW'] else 'ro'}"
                              for m in c["Mounts"]),
@@ -208,6 +222,21 @@ def container_config(pid):
             # a profile environment; they are reported, not compared.
             "labels": {k: v for k, v in lab.items() if k.startswith("devpod.") and k not in ENV_LABELS},
             "environment": {k: lab.get(k) for k in ENV_LABELS}}
+
+
+def expected_scope(state):
+    """The exact mounts an intended switch to project scope must produce, or
+    None when no such switch is declared."""
+    scope = os.environ.get("DEVPOD_SWITCH_EXPECT_SCOPE")
+    if not scope:
+        return None
+    if scope != "project":
+        sys.exit(f"DEVPOD_SWITCH_EXPECT_SCOPE={scope!r}: only 'project' is supported")
+    pid, ws = state["project"], state["workspace"]
+    data = [d for d in os.environ.get("DEVPOD_SWITCH_EXPECT_DATA", "").split(",") if d]
+    return sorted([f"volume:devpod-{pid}-home->/home/dev:rw", f"bind:{ws}->{ws}:rw",
+                   f"bind:/mnt/code/build/{pid}->/mnt/code/build/{pid}:rw"]
+                  + [f"bind:{d}->{d}:rw" for d in data])
 
 
 def running_config(alias, pid):
@@ -340,14 +369,31 @@ def main():
     else:
         print(f"image: {cfg_before['image']} -> {cfg_after['image']} (expected {image_id()})")
         print(f"environment: {cfg_before.get('environment')} -> {cfg_after.get('environment')}")
+        want = expected_scope(before)
         for k in sorted(cfg_before):
-            if k not in ("image", "environment") and cfg_before[k] != cfg_after.get(k):
+            if k in ("image", "environment"):
+                continue
+            a, b = cfg_before[k], cfg_after.get(k)
+            if want is not None and k == "mounts":
+                print(f"  intended container mounts: {a} -> {b}")
+                if b != want:
+                    bad.append("container mounts are not exactly the project scope")
+                    print(f"  DIFF expected mounts: {want}")
+                continue
+            if want is not None and k == "labels":
+                print(f"  intended devpod.settings: {a.get('devpod.settings')} -> {(b or {}).get('devpod.settings')}")
+                a = {x: y for x, y in a.items() if x != "devpod.settings"}
+                b = {x: y for x, y in (b or {}).items() if x != "devpod.settings"}
+            if a != b:
                 bad.append(f"container {k}")
-                print(f"  DIFF container {k}: {cfg_before[k]} -> {cfg_after[k]}")
+                print(f"  DIFF container {k}: {a} -> {b}")
+        if want is not None and (cfg_after.get("environment") or {}).get("devpod.scope") != "project":
+            bad.append("container scope label is not 'project'")
         if cfg_after["image"] != image_id():
             bad.append("container image is not the current image")
         if not any(b.startswith("container") for b in bad):
-            print("container configuration unchanged (mounts, limits, isolation, labels)")
+            print("container configuration unchanged (limits, isolation, labels)"
+                  + ("; mounts exactly the declared project scope" if want is not None else ", mounts"))
     good = validate(alias, before["workspace"])
     return 0 if good and not bad else 1
 
