@@ -326,8 +326,17 @@ form) in the root's remote, all `.gitmodules` files (recursively) and all
 `git submodule foreach --quiet --recursive 'git remote get-url origin'` plus
 `grep -rho 'git = "[^"]*"' --include=Cargo.toml .`; a new submodule or
 dependency from another repository means adding it to the token (GitHub:
-edit the token's repository list). A failing fetch with "Repository not
-found" usually means the token lacks that repository.
+edit the token's repository list). Errors:
+
+* `403` "Write access to repository not granted", even on `ls-remote` or
+  `fetch`: the token works but lacks Contents permission for that
+  repository (fine-grained tokens default to "No access"; only Metadata is
+  added automatically). Edit the token: Contents: Read and write. Editing
+  does not change the token's value; retry at once.
+* "Repository not found": the repository is not in the token's list, or
+  the token's resource owner is another account.
+* `401` / "Authentication failed": no valid token was sent (expired,
+  revoked, or the 1Password field holds something else).
 
 Rotation: create the new token (same permissions), replace the value in the
 same 1Password item, revoke the old one on GitHub, then
