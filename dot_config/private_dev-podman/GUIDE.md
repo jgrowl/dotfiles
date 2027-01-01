@@ -79,6 +79,53 @@ commits): `dev reinit dotfiles`. It keeps checkpoints, the container home
 (plugins, Claude login) and caches, and refuses or asks when the sandbox has
 work the original lacks.
 
+## GitHub from the sandbox (when a credential is assigned)
+
+```sh
+dev mnemosyne                     # interactive start: loads the credential (one 1Password prompt)
+dev github status mnemosyne       # identity, credential, loaded/expiry
+dev github login mnemosyne        # load (again) into the running container
+dev github logout mnemosyne       # clear it now (also cleared when the container stops)
+dev github remotes mnemosyne      # once per fresh checkout: add missing origin remotes
+```
+
+Inside, Git is ordinary: `git fetch`, `git pull --ff-only`, `git commit`,
+`git push`, in the root and in any submodule (`cd crates/x && git push`,
+then commit the new pointer in the parent and push that). SSH-style URLs
+are rewritten to HTTPS on the fly; committed URLs stay as they are.
+`devpod-git status` shows every repository's identity and remote. Details,
+permissions and limits: README.md, "Git identity and GitHub".
+
+## Keeping the host checkout and the sandbox in step
+
+They are separate repositories. Use GitHub for what is published and
+`dev review` for what is not.
+
+* **Published work (normal case).** Push from the sandbox; on the host,
+  `git fetch`, then `git status` (commit or stash your own work first) and
+  `git pull --ff-only`. Submodules: `git submodule update --init --recursive`
+  checks out the recorded revisions; inside a submodule with its own work,
+  fetch and fast-forward it there instead. A pull that is not a fast-forward
+  means both sides have commits: inspect `git log --oneline --graph
+  HEAD...@{u}` and merge or rebase deliberately, never `reset --hard` over
+  work you have not pushed.
+* **The other direction.** Push from the host, then `git pull --ff-only` in
+  the sandbox. Local commits the host has that the remote lacks (Mnemosyne's
+  original has unpushed ones) stay on the host until you push them; the
+  sandbox cannot see them.
+* **Unpublished work, offline transfers, sensitive dotfiles changes.**
+  `dev review` (below) imports sandbox commits into a review branch of the
+  original without GitHub. For the dotfiles repository keep using it for
+  anything touching the launcher, hooks or shell startup, even when the
+  sandbox could push: the review happens before anything reaches a branch
+  the host deploys from.
+* **`dev reinit`** replaces the sandbox checkout with a fresh copy of the
+  original (checkpointing the old one). Use it when the sandbox is damaged
+  or far behind and has nothing unique; not as a sync tool. It drops the
+  remotes again (`dev github remotes` adds them back).
+* Nothing synchronises automatically; the launcher never merges, resets or
+  pulls in either repository.
+
 ## Updating the trusted environment
 
 Launcher, profiles or the Neovim configuration changed and were adopted:
@@ -103,8 +150,12 @@ descriptor there is ignored).
   terminal) and passes them to that Neovim only.
 * Claude Code's own login lives in the project's container home:
   `dev claude dotfiles`, then `/login` once (browser on the host).
-* Git in the sandbox commits with your name and e-mail; there are no
-  remotes and no push. Publishing happens on the host.
+* Git in the sandbox commits with the project's identity from
+  `projects.toml` (`git_identity`); a project without one cannot commit.
+  GitHub access needs an assigned credential (a fine-grained token in
+  1Password, `github_credential`) and lives only in the running container's
+  memory. Emergency: revoke the token on GitHub, then
+  `dev github logout PROJECT`.
 
 ## Recovery
 

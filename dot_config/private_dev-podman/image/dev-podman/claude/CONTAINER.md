@@ -55,9 +55,34 @@ project handoff and contains no host conversation history.
   hosts, the host itself, link-local and private addresses are blocked. A
   denied request usually shows up as a proxy `403`; the user can approve a
   new origin on the host (`dev net allow <domain>`).
-* Git remotes were removed from seeded repositories and SSH is unavailable,
-  so `git fetch`/`git push` and Cargo git dependencies over SSH do not work
-  here. Publishing happens on the host after review (`dev export`).
+* SSH is unavailable. Seeded repositories start without remotes (the user
+  adds them with `dev github remotes`).
+
+## Git identity and GitHub (when the host policy provides them)
+
+* Commits use the project's Git identity, set by the host (run
+  `devpod-git status` to see each repository's effective identity and where
+  it comes from). Never change `user.name`/`user.email`, set
+  `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, or create repository-local identities
+  unless the user asks: authorship must stay correct. In a project without
+  an identity, commits are refused: tell the user, do not invent one.
+* Projects may have a GitHub credential (a fine-grained token limited to
+  specific repositories) loaded by the user. Git then works normally over
+  HTTPS: `fetch`, `pull`, `ls-remote`, `submodule update --init --recursive`,
+  Cargo Git dependencies, and `push`. SSH-style remote URLs
+  (`git@github.com:…`, the user's SSH aliases) are rewritten to HTTPS
+  automatically; keep the canonical URLs in `.gitmodules`, `Cargo.toml`,
+  `Cargo.lock` and remotes.
+* Being able to push is not permission to push. Publish only what the user
+  asked you to publish, to the branch they named. Never force-push, delete
+  or rewrite remote branches or tags, change repository settings, publish
+  packages or releases, push private data, or touch repositories outside the
+  task, unless the user explicitly asks for that specific action.
+* Never read, print, copy or transmit the credential (for example by
+  querying the credential cache or `git credential fill`), and never embed
+  tokens in URLs or configuration. If GitHub access fails, report the
+  message (`dev github login` on the host reloads an expired credential);
+  do not work around it.
 * `sudo`/root: the image is read-only; ask the user to add packages to the
   image instead (`dev rebuild`).
 

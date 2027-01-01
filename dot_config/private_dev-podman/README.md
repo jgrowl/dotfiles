@@ -48,6 +48,8 @@ dev myproj        # from anywhere, once the alias exists (dev alias myproj)
 | `dev image [build] [PROJECT \| --profiles A,B]` | which image a project uses, whether it needs a rebuild, who shares it; build it |
 | `dev images [--usage] \| dev images prune [--dry-run]` | all environment images, their users and storage; remove unused ones |
 | `dev review [PROJECT]` | proposed commits into a new `review/...` branch of the original (no checkout, no hooks) |
+| `dev github status\|login\|logout [PROJECT]` | the project's Git identity and GitHub credential; load it from 1Password into the running container, or clear it |
+| `dev github remotes [PROJECT] [--dry-run]` | add the missing `origin` remotes in the checkout (root from the original, submodules from `.gitmodules`) |
 | `dev --offline ...`, `dev --port 3000 ...` | no network; publish a port on 127.0.0.1 (ports are remembered for the project and apply when its container starts) |
 
 PROJECT is an alias or id from `dev list`. Without it, the project containing
@@ -183,8 +185,176 @@ Add an origin (no rebuild or restart): `dev net allow data.example.org`
 including refusals. `dev --offline` runs with no network at all.
 
 There is no LAN access. Local models are reached only through the
-per-session relays described below. SSH Git remotes and Cargo Git
-dependencies over SSH do not work inside, by design.
+per-session relays described below. There is no SSH inside; GitHub works
+over HTTPS for projects with a GitHub credential (next section), which
+needs only `github.com` (already allowed). Git LFS is not used by any
+project; it would also need `github-cloud.githubusercontent.com` and
+`media.githubusercontent.com`.
+
+## Git identity and GitHub
+
+Optional, per project, in the machine-local `projects.toml` (host policy; a
+`.devpod.toml` can set none of it). Example:
+`examples/projects.toml.example`.
+
+```toml
+[git.identities.work]
+name = "Work Name"
+email = "work@example.com"
+
+[github.credentials.work]
+reference = "op://Vault/github-work-devpod/token"  # 1Password reference, never a token
+owners = ["work-account"]          # offered only for github.com/work-account/* (or "account/repo")
+ssh_aliases = ["github-work"]      # host SSH aliases to rewrite (github.com forms always are)
+lifetime = "12h"                   # 5m .. 7d
+auto_login = true                  # load at the start of an interactive session
+
+[projects.myproj]
+git_identity = "work"
+github_credential = "work"
+```
+
+Identity and credential are independent: a project may have either, both or
+neither. Both apply after `dev stop` and a fresh start the first time (they
+add a mount and environment to the container); later identity changes apply
+at the next session.
+
+### Identity
+
+Git's global configuration in every container is the launcher-written,
+read-only `/run/devpod/git/config` (`GIT_CONFIG_GLOBAL`). It includes the
+home volume's own `~/.gitconfig` and `~/.config/git/config` first (your
+container settings stay there and stay editable), then sets
+`user.useConfigOnly = true` and the project identity. Precedence, highest
+first:
+
+1. `GIT_AUTHOR_*` / `GIT_COMMITTER_*` in a command's environment (the
+   launcher never sets them);
+2. a repository-local `user.name`/`user.email` (an explicit override);
+3. the project identity (host policy), which also covers nested
+   repositories, submodules, new and temporary repositories;
+4. nothing: commits are refused ("Author identity unknown") instead of
+   guessing or inheriting the host identity.
+
+The host identity is no longer passed into containers. Homes seeded by
+earlier launchers may still contain it in `~/.config/git/config`; the project
+identity overrides it (a project without one still uses it, as before).
+`git config --global` cannot write (read-only); edit
+`~/.config/git/config` instead. Inside, `devpod-git status` lists every
+repository's effective identity and where it comes from; on the host,
+`dev github status` and `dev doctor` show it.
+
+### GitHub credentials
+
+* `dev github login PROJECT` (or the start of an interactive session when
+  `auto_login` is on) resolves the reference on the host with the 1Password
+  CLI (one prompt in your terminal; the same resolver as `dev --llm`) and
+  writes the token to the stdin of `git-credential-devpod` in the running
+  container, which stores it in Git's own `git credential-cache` daemon:
+  memory only, socket on `/tmp`, for `lifetime`.
+* Git reaches it through `git-credential-devpod`, configured at Git's
+  command scope (`GIT_CONFIG_COUNT`, container environment), after resetting
+  the helper list: repository configuration cannot add another helper. It
+  answers only for `https` + `github.com` exactly (no other host, port,
+  scheme or user name) + a repository path under `owners`. With
+  `useHttpPath`, anything without a path gets nothing (fail closed).
+* `url.https://github.com/.insteadOf` rewrites `git@github.com:`,
+  `ssh://git@github.com/` and each `ssh_aliases` form
+  (`git@github-work:`, `ssh://git@github-work/`) to HTTPS. Other hosts are
+  not rewritten. Remotes, `.gitmodules`, `Cargo.toml` and `Cargo.lock` keep
+  their canonical SSH URLs, so the host keeps using SSH.
+* `CARGO_NET_GIT_FETCH_WITH_CLI=true` makes Cargo use Git (and so the
+  rewriting and the helper) for Git dependencies; `GIT_TERMINAL_PROMPT=0`
+  turns a missing credential into an error instead of a prompt.
+* `dev github logout PROJECT` clears it at once. Stopping the container
+  (the last session ending) clears it too.
+
+Lifecycle:
+
+| Event | Effect |
+|---|---|
+| container start | nothing loaded; an interactive session with `auto_login` loads it (one 1Password prompt) |
+| more sessions | share the container's one cache; a logout affects all |
+| lifetime ends | the daemon forgets it; Git fails with "credential not loaded"; `dev github login` |
+| container stops or is recreated | gone (memory only) |
+| launcher crash | the container keeps running and keeps it until its lifetime or a stop |
+| token rotated in 1Password | `dev github logout`, then `dev github login` (or restart) |
+| token revoked on GitHub | GitHub refuses it at once; `dev github logout` to drop the stale copy |
+| authentication fails (401/403) | Git reports it; the cached value is kept (Git's erase requests are ignored); fix the token, then logout/login |
+| 1Password prompt cancelled or failing | a warning; the session starts normally without GitHub |
+| offline (`dev --offline`) | no automatic login; local work unaffected |
+
+Local editing, tests and commits never depend on the credential.
+
+Adding the remotes a seeded checkout lacks (the import does not carry
+remotes): `dev github remotes PROJECT` (inside a running container) adds
+`origin` to the root from the original checkout's `remote.origin.url` and to
+each submodule from its `.gitmodules` URL. Existing remotes are never
+changed. `dev reinit` starts a new checkout without remotes again.
+
+### Creating a credential
+
+1. Sign in to GitHub as the account that owns the repositories (a
+   fine-grained token can only reach repositories of its resource owner: that
+   user, or an organisation it belongs to). Settings -> Developer settings ->
+   Personal access tokens -> Fine-grained tokens -> Generate new token
+   (`https://github.com/settings/personal-access-tokens/new`).
+2. Name it after the machine and project set (`devpod-<machine>-<set>`), set
+   an expiration (90 days is a reasonable default), resource owner = that
+   account, Repository access = "Only select repositories" (every
+   repository the project fetches or pushes: the main one, each private
+   submodule at any depth, each private Cargo Git dependency) or "All
+   repositories" of that owner if the set changes often.
+3. Repository permissions: Contents: Read and write (clone, fetch, push,
+   submodules, Cargo). Metadata: Read-only is added automatically. Add
+   Workflows: Read and write only if you push changes to
+   `.github/workflows/`. Nothing else (no Administration, Secrets, Actions,
+   Pull requests, account permissions) for Git work.
+4. Save it in 1Password without it passing through a terminal or chat: in
+   the 1Password app, New Item -> API Credential (or Password), title without
+   spaces (for example `github-work-devpod`), paste the token into the
+   credential field, and note the field name. Copy the reference
+   (right-click the field -> Copy Secret Reference), for example
+   `op://Private/github-work-devpod/credential`.
+5. Put the reference in `projects.toml` (`[github.credentials.NAME]`), then
+   `dev github status PROJECT` and, in a session, `dev github login PROJECT`
+   and a read-only check inside: `git ls-remote origin`.
+
+Which repositories does a project need? Every URL under `github.com` (in any
+form) in the root's remote, all `.gitmodules` files (recursively) and all
+`Cargo.toml` Git dependencies:
+`git submodule foreach --quiet --recursive 'git remote get-url origin'` plus
+`grep -rho 'git = "[^"]*"' --include=Cargo.toml .`; a new submodule or
+dependency from another repository means adding it to the token (GitHub:
+edit the token's repository list). A failing fetch with "Repository not
+found" usually means the token lacks that repository.
+
+Rotation: create the new token (same permissions), replace the value in the
+same 1Password item, revoke the old one on GitHub, then
+`dev github logout PROJECT && dev github login PROJECT`. GitHub mails a
+reminder before expiry; an expired token fails with "Authentication failed".
+
+### Trust boundary
+
+* The token is never in arguments, environment variables, files, image
+  layers or build arguments, labels, `podman inspect`, launcher output,
+  checkpoints or the home volume; the 1Password socket and vault are never
+  exposed (`github-e2e.py` checks these with canary tokens).
+* Anything running as the container user while the credential is loaded can
+  use it, or read it from the cache (the helper and the owner filter only
+  decide what Git offers to which URL). The fine-grained token's repository
+  selection and permissions are the real boundary: give it only the
+  repositories the project needs, Contents read/write and nothing else.
+* Being able to push does not authorise an agent to push; the container's
+  Claude instructions say so (`image/dev-podman/claude/CONTAINER.md`), but
+  they are instructions, not enforcement.
+* `github.com` was already allowed by the proxy, which only tunnels TLS
+  (`CONNECT github.com:443`); it never sees headers, and its log holds host
+  names only.
+
+Emergency: revoke the token on GitHub (Settings -> Developer settings ->
+Fine-grained tokens), `dev github logout PROJECT`, and remove
+`github_credential` from `projects.toml` (applies at the next start).
 
 ## LLM credentials (`dev --llm`)
 
