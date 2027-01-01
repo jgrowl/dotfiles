@@ -189,6 +189,12 @@ def main():
     srv_a, srv_b = serve(b"GLIMMER-RELAY-OK"), serve(b"RELAY-B-OK")
     e2e.setup()
     setup_llm(srv_a.server_address[1], srv_b.server_address[1])
+    # DEVPOD_TEST_PROFILES=dotfiles (for example): run the project in that
+    # profile environment (host-side selection) instead of the legacy image.
+    if os.environ.get("DEVPOD_TEST_PROFILES"):
+        names = [n for n in os.environ["DEVPOD_TEST_PROFILES"].split(",") if n]
+        write(os.path.join(e2e.CFG, "projects.toml"), f"[projects.tllm]\nprofiles = {json.dumps(names)}\n")
+        print(f"profile environment for tllm: {names}")
     needles = [v.encode() for v in CANARIES.values()]
     proj = f"{SRC}/llmproj"
     os.makedirs(proj)
@@ -315,7 +321,7 @@ rm -f /tmp/probe-*
         r = dev("--llm=openai", "run", "tllm", "--", "nvim", "--headless", "-c", f"lua io.open('{mark}','w'):close()", "-c", "qa!")
         check("cancelled 1Password resolution aborts an explicit --llm session",
               r.returncode != 0 and "cancelled" in out(r) and not os.path.exists(mark), out(r)[-400:])
-        sys.path.insert(0, os.path.join(HOME, ".local", "lib", "dev-podman"))
+        sys.path.insert(0, e2e.LIB_DIR)
         os.environ["DEVPOD_CONFIG_DIR"], os.environ["DEVPOD_STATE_DIR"] = CFG, STATE
         from devpod.config import Config
         from devpod.llm import LLMConfig, resolve

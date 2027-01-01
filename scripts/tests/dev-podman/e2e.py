@@ -27,11 +27,15 @@ import time
 
 sys.dont_write_bytecode = True  # imports the deployed launcher; leave no __pycache__ there
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import srcenv  # noqa: E402
 import testnet  # noqa: E402
 
 
 HOME = pwd.getpwuid(os.getuid()).pw_dir
-DEV = os.path.join(HOME, ".local", "bin", "dev")
+# DEVPOD_TEST_SOURCE=1 runs this source tree instead of the deployed launcher.
+DEV, CFG_SRC = srcenv.launcher("e2e")
+LIB_DIR = os.path.join(os.path.dirname(os.path.dirname(DEV)), "lib", "dev-podman") \
+    if os.environ.get("DEVPOD_TEST_SOURCE") == "1" else os.path.join(HOME, ".local", "lib", "dev-podman")
 REAL_CFG = os.path.join(HOME, ".config", "dev-podman")
 IMAGE = "localhost/devpod:latest"
 GIT = "/usr/bin/git"
@@ -143,8 +147,7 @@ def setup():
     os.makedirs(DATA)
     shutil.copy(os.path.join(REAL_CFG, "drives.toml"), os.path.join(CFG, "drives.toml"))
     shutil.copy(os.path.join(REAL_CFG, "network", "allow.txt"), os.path.join(CFG, "network", "allow.txt"))
-    for sub in ("image", "proxy"):
-        os.symlink(os.path.join(REAL_CFG, sub), os.path.join(CFG, sub))
+    srcenv.config_links(CFG_SRC, CFG)
     write(os.path.join(CFG, "policy.toml"), f"""
 [storage]
 workspace_root = "{CODE}/workspaces"

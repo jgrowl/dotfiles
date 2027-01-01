@@ -1,0 +1,24 @@
+# Synthetic machine data for rendering this repository without a real
+# chezmoi config (scripts/tests/sandbox-checks.sh, dev-podman review-e2e.py).
+# No private values: a desktop with an AMD GPU and every optional feature off.
+[data]
+desktop = true
+useKanshi = false
+gaming = false
+dev = true
+containers = false
+ollama = false
+nvidiaCompute = false
+vmHost = false
+[data.hw]
+virt = "none"
+[data.hw.cpu]
+vendor = "amd"
+[data.hw.gpu]
+vendors = ["amd"]
+amd = true
+nvidia = false
+intel = false
+primary = "amd"
+primary_drm = "card1"
+drm_count = 1

@@ -8,6 +8,10 @@
                                             start on the current image, compare,
                                             then validate the environment inside
 
+For a switch to a profile environment, set DEVPOD_SWITCH_EXPECT_IMAGE to the
+tag `dev image PROJECT` names (default: the legacy localhost/devpod:latest);
+the devpod.env/profiles/scope labels are then reported, not compared.
+
 Containers are removed when they stop, so take a snapshot while the old
 container still runs (a session open) and pass it to `switch`: its
 container configuration is the reference for the new container.
@@ -200,7 +204,10 @@ def container_config(pid):
             "security_opt": sorted(hc.get("SecurityOpt") or []), "readonly_rootfs": hc.get("ReadonlyRootfs"),
             "privileged": hc.get("Privileged"), "devices": len(hc.get("Devices") or []),
             "networks": sorted((c["NetworkSettings"].get("Networks") or {}).keys()),
-            "labels": {k: v for k, v in lab.items() if k.startswith("devpod.")}}
+            # The environment labels change by design when a project moves to
+            # a profile environment; they are reported, not compared.
+            "labels": {k: v for k, v in lab.items() if k.startswith("devpod.") and k not in ENV_LABELS},
+            "environment": {k: lab.get(k) for k in ENV_LABELS}}
 
 
 def running_config(alias, pid):
@@ -276,8 +283,15 @@ def validate(alias, ws):
     return ok
 
 
+ENV_LABELS = ("devpod.env", "devpod.profiles", "devpod.scope")
+
+
 def image_id():
-    return sh([PODMAN, "image", "inspect", "--format", "{{.Id}}", IMAGE]).stdout.decode().strip()[:12]
+    """The image the new container must run: DEVPOD_SWITCH_EXPECT_IMAGE (for a
+    switch to a profile environment, the tag `dev image PROJECT` names), else
+    the legacy image."""
+    want = os.environ.get("DEVPOD_SWITCH_EXPECT_IMAGE") or IMAGE
+    return sh([PODMAN, "image", "inspect", "--format", "{{.Id}}", want]).stdout.decode().strip()[:12]
 
 
 def main():
@@ -325,8 +339,9 @@ def main():
         bad.append("container configuration (the new container could not be inspected)")
     else:
         print(f"image: {cfg_before['image']} -> {cfg_after['image']} (expected {image_id()})")
+        print(f"environment: {cfg_before.get('environment')} -> {cfg_after.get('environment')}")
         for k in sorted(cfg_before):
-            if k != "image" and cfg_before[k] != cfg_after[k]:
+            if k not in ("image", "environment") and cfg_before[k] != cfg_after.get(k):
                 bad.append(f"container {k}")
                 print(f"  DIFF container {k}: {cfg_before[k]} -> {cfg_after[k]}")
         if cfg_after["image"] != image_id():

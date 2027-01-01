@@ -24,10 +24,14 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import srcenv  # noqa: E402
 import testnet  # noqa: E402
 
 HOME = pwd.getpwuid(os.getuid()).pw_dir
-DEV = os.path.join(HOME, ".local", "bin", "dev")
+# DEVPOD_TEST_SOURCE=1 runs this source tree instead of the deployed launcher.
+DEV, CFG_SRC = srcenv.launcher("realrepo")
+LIB_DIR = os.path.join(os.path.dirname(os.path.dirname(DEV)), "lib", "dev-podman") \
+    if os.environ.get("DEVPOD_TEST_SOURCE") == "1" else os.path.join(HOME, ".local", "lib", "dev-podman")
 REAL_CFG = os.path.join(HOME, ".config", "dev-podman")
 RUN = time.strftime("%Y%m%d%H%M%S") + "-" + secrets.token_hex(3)
 T = os.path.join(HOME, ".cache", "devpod-realtest", RUN)
@@ -105,8 +109,7 @@ def main():
     os.makedirs(CODE)
     shutil.copy(os.path.join(REAL_CFG, "drives.toml"), CFG)
     shutil.copy(os.path.join(REAL_CFG, "network", "allow.txt"), os.path.join(CFG, "network"))
-    for sub in ("image", "proxy"):
-        os.symlink(os.path.join(REAL_CFG, sub), os.path.join(CFG, sub))
+    srcenv.config_links(CFG_SRC, CFG)
     with open(os.path.join(CFG, "policy.toml"), "w") as f:
         f.write(f'[storage]\nworkspace_root = "{CODE}/workspaces"\nbuild_root = "{CODE}/build"\nsource_roots = ["~/Code"]\n' + testnet.policy_section(RUN, env()))
     proxy_before = testnet.proxy_state(env())

@@ -273,7 +273,8 @@ def t_doctor():
     o = out(r)
     fails = [l for l in o.splitlines() if l.startswith("FAIL") or "[FAIL]" in l]
     check("dev doctor: no failures (isolation, login shell, wasi, browsers)", not fails, "\n".join(fails) or o[-1500:])
-    for item in ("POSIX login shell", "wasi-sdk clang", "Playwright browsers", "container memory limit"):
+    for item in ("POSIX login shell", "wasi-sdk clang", "Chromium, Firefox and WebKit have all their libraries",
+                 "container memory limit"):
         check(f"doctor reports: {item}", item in o, o[-800:])
     open(os.path.join(CODE, "workspaces", "imgproj", ".git", "doc-release"), "w").close()
     hold[0].join()
