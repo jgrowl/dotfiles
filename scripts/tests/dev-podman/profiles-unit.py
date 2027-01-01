@@ -372,19 +372,22 @@ def main():
 
     # -- image identities ----------------------------------------------------------
     P = lambda names, **kw: images.Plan(cfg, real, real.resolve(names)[0], **kw)  # noqa: E731
-    a = P(["rust", "editor"], nvim="n1")
-    check("identical requirements give the identical image", a.tag == P(["editor", "rust"], nvim="n1").tag)
-    check("implied profiles do not change identity", a.tag == P(["rust", "native", "editor"], nvim="n1").tag)
-    bplan = P(["rust", "editor"], nvim="n2")
+    a = P(["rust", "editor"], nvim="n1", shell="s1")
+    check("identical requirements give the identical image", a.tag == P(["editor", "rust"], nvim="n1", shell="s1").tag)
+    check("implied profiles do not change identity", a.tag == P(["rust", "native", "editor"], nvim="n1", shell="s1").tag)
+    bplan = P(["rust", "editor"], nvim="n2", shell="s1")
     check("a Neovim config change changes only the overlay",
           bplan.tag != a.tag and [s.id for s in bplan.layers] == [s.id for s in a.layers])
-    full = P(["rust", "wasm", "web", "browsers", "fonts", "python-xml", "editor"], nvim="n1")
+    splan = P(["rust", "editor"], nvim="n1", shell="s2")
+    check("a shell config change changes only the overlay",
+          splan.tag != a.tag and [s.id for s in splan.layers] == [s.id for s in a.layers])
+    full = P(["rust", "wasm", "web", "browsers", "fonts", "python-xml", "editor"], nvim="n1", shell="s1")
     shared = [x.name for x, y in zip(a.layers, full.layers) if x.id == y.id]
     check("rust project shares base..rust layers with the full environment", shared == ["base", "node", "native", "rust"], shared)
-    dot = P(["dotfiles", "editor"], nvim="n1")
+    dot = P(["dotfiles", "editor"], nvim="n1", shell="s1")
     check("dotfiles environment has no rust builder-built toolchain layer",
           [s.name for s in dot.layers] == ["base", "node", "dotfiles", "editor"])
-    helper = P(["base"], nvim="none")
+    helper = P(["base"], nvim="none", shell="s1")
     check("helper environment is base only, without the Neovim config", helper.profiles == ["base"] and not helper.editor)
     check("versions script records every profile probe", "devpod_v rustc" in full.versions_script()
           and "devpod_v playwright" in full.versions_script())
@@ -394,15 +397,15 @@ def main():
     with open(os.path.join(alt, "profiles", "fonts", "Containerfile"), "a") as f:
         f.write("# changed\n")
     cat2 = Catalog(os.path.join(alt, "profiles"), os.path.join(alt, "builders"))
-    full2 = images.Plan(cfg, cat2, full.profiles, nvim="n1")
+    full2 = images.Plan(cfg, cat2, full.profiles, nvim="n1", shell="s1")
     changed = [x.name for x, y in zip(full.layers, full2.layers) if x.id != y.id]
     check("changing fonts rebuilds fonts and later layers only", changed == ["fonts", "browsers", "python-xml", "editor"], changed)
     with open(os.path.join(alt, "profiles", "rust", "profile.toml"), "a") as f:
         f.write('\n[[checks]]\nname = "extra"\nrun = "true"\n')
     cat3 = Catalog(os.path.join(alt, "profiles"), os.path.join(alt, "builders"))
-    a3 = images.Plan(cfg, cat3, a.profiles, nvim="n1")
+    a3 = images.Plan(cfg, cat3, a.profiles, nvim="n1", shell="s1")
     check("editing a profile's checks changes no layer", [s.id for s in a3.layers] == [s.id for s in a.layers])
-    a2 = images.Plan(cfg, cat2, a.profiles, nvim="n1")
+    a2 = images.Plan(cfg, cat2, a.profiles, nvim="n1", shell="s1")
     check("an environment without fonts is unaffected by the fonts change", a2.tag == a.tag)
     check("identity tags use the policy repository", a.tag.startswith("localhost/devpod-env:"))
 

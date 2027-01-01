@@ -17,18 +17,30 @@ ARG DEV_UID=1000
 ARG DEV_GID=1000
 
 ENV PATH=/opt/node/bin:/opt/cargo/bin:/opt/tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    LANG=en_GB.UTF-8
+    LANG=en_GB.UTF-8 \
+    SHELL=/usr/bin/zsh
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git less procps psmisc file xz-utils unzip zip gzip bzip2 zstd \
       ripgrep fd-find jq tree bash-completion locales tzdata man-db \
-      python3 python3-venv \
+      python3 python3-venv zsh fzf \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && sed -i 's/^# *en_GB.UTF-8/en_GB.UTF-8/; s/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && rm -rf /var/lib/apt/lists/*
 
+# starship (the host's prompt). Release archive SHA-256 from the release's
+# .sha256 asset, checked 2026-12-31 against a download.
+ARG STARSHIP_VERSION=1.28.1
+ARG STARSHIP_SHA256=e37c84a07c3ed34da273934c2474380ddac1f1c67a6593051e8a938b04e3e168
+RUN set -eu; \
+    curl -fsSLo /tmp/starship.tgz \
+      "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-x86_64-unknown-linux-musl.tar.gz"; \
+    echo "${STARSHIP_SHA256}  /tmp/starship.tgz" | sha256sum -c -; \
+    tar -C /usr/local/bin --no-same-owner -xzf /tmp/starship.tgz starship; \
+    rm /tmp/starship.tgz
+
 COPY --from=build /opt/tools/bin/just /opt/tools/bin/watchexec /opt/tools/bin/
 
 RUN groupadd -g "${DEV_GID}" dev \
- && useradd -m -u "${DEV_UID}" -g dev -s /bin/bash -d /home/dev dev
+ && useradd -m -u "${DEV_UID}" -g dev -s /usr/bin/zsh -d /home/dev dev

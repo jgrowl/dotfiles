@@ -96,6 +96,46 @@ def nvim_digest(cfg):
 
 
 # ---------------------------------------------------------------------------
+# Shell configuration copy (zsh and prompt; every environment gets it)
+# ---------------------------------------------------------------------------
+
+# Paths relative to $HOME. The zsh directory is filtered: history and the Zim
+# module cache are per-machine state and regenerate in the container.
+SHELL_FILES = (".zshenv", ".config/starship.toml")
+SHELL_DIRS = (".config/zsh",)
+_SHELL_STATE = re.compile(r"^(\.zim|\.zsh_history|\.zcompdump.*|.*\.zwc|\.zsh_sessions)$")
+
+
+def _shell_ignore(_dir, names):
+    return {n for n in names if n in (".git", "__pycache__") or SECRETISH.match(n) or _SHELL_STATE.match(n)}
+
+
+def copy_shell_config(cfg, dst):
+    """Copy the host's deployed zsh configuration into dst (laid out as $HOME).
+    Only regular files and symlinks inside these paths; a missing file is skipped."""
+    os.makedirs(dst)
+    for rel in SHELL_FILES:
+        src = os.path.join(cfg.home_dir, rel)
+        if os.path.isfile(src) and not os.path.islink(src):
+            os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
+            shutil.copy(src, os.path.join(dst, rel))
+    for rel in SHELL_DIRS:
+        src = os.path.join(cfg.home_dir, rel)
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(dst, rel), symlinks=True, ignore=_shell_ignore)
+    digest = tree_digest(dst)
+    atomic_write(os.path.join(dst, ".dev-podman-stamp"), digest + "\n", 0o644)
+    return digest
+
+
+def shell_digest(cfg):
+    """Digest of what copy_shell_config would copy."""
+    import tempfile
+    with tempfile.TemporaryDirectory(dir=cfg.state_dir) as t:
+        return copy_shell_config(cfg, os.path.join(t, "s"))
+
+
+# ---------------------------------------------------------------------------
 # Plans and identities
 # ---------------------------------------------------------------------------
 
@@ -112,7 +152,7 @@ class Step:
 class Plan:
     """Everything needed to build or find one environment image."""
 
-    def __init__(self, cfg, catalog, profiles, versions=None, nvim=None):
+    def __init__(self, cfg, catalog, profiles, versions=None, nvim=None, shell=None):
         self.cfg = cfg
         self.catalog = catalog
         self.profiles = list(profiles)
@@ -141,6 +181,7 @@ class Plan:
             self.layers.append(Step("layer", n, lid, f"{r['layer']}:{lid}", parent_tag, parent_id))
             parent_tag, parent_id = self.layers[-1].tag, lid
         self.nvim_digest = (nvim if nvim is not None else nvim_digest(cfg)) if self.editor else "none"
+        self.shell_digest = shell if shell is not None else shell_digest(cfg)
         self.environment_json = json.dumps({
             "format": FORMAT, "profiles": self.profiles, "versions": self.versions,
             "layers": {s.name: s.id for s in self.layers},
@@ -148,7 +189,7 @@ class Plan:
         overlay = tree_digest(os.path.join(cfg.image_dir, "dev-podman"))
         with open(os.path.join(cfg.image_dir, "overlay.Containerfile"), "rb") as f:
             overlay += hashlib.sha256(f.read()).hexdigest()
-        eid = _h(FORMAT, "env", parent_id, overlay, self.nvim_digest, self.environment_json, self.versions_script())
+        eid = _h(FORMAT, "env", parent_id, overlay, self.nvim_digest, self.shell_digest, self.environment_json, self.versions_script())
         self.env = Step("env", "+".join(self.profiles), eid, f"{r['env']}:{eid}", parent_tag, parent_id)
 
     @property
@@ -222,6 +263,11 @@ def _context(cfg, step, plan, ctx):
             raise DevError("~/.config/nvim changed while the image was being prepared; retry")
     else:
         os.makedirs(os.path.join(c, "nvim-config"))
+    if plan.shell_digest == "none":
+        os.makedirs(os.path.join(c, "shell-config"))
+    else:
+        if copy_shell_config(cfg, os.path.join(c, "shell-config")) != plan.shell_digest:
+            raise DevError("the shell configuration changed while the image was being prepared; retry")
     os.makedirs(os.path.join(c, "environment"))
     atomic_write(os.path.join(c, "environment", "environment.json"), plan.environment_json, 0o644)
     atomic_write(os.path.join(c, "environment", "versions.sh"), plan.versions_script(), 0o644)
@@ -313,7 +359,7 @@ def helper_image(cfg, catalog=None, build=True, current=False):
     try:
         from .catalog import load
         catalog = catalog or load(cfg)
-        plan = Plan(cfg, catalog, ["base"], nvim="none")
+        plan = Plan(cfg, catalog, ["base"], nvim="none", shell="none")
     except DevError as e:
         if podman.exists("image", legacy):
             return legacy

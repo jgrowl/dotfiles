@@ -597,7 +597,7 @@ def main(argv=None):
                 raise DevError("--llm applies to Neovim sessions only (`dev claude` uses the container's "
                                "own Claude login)")
             rec, sub = resolve(cfg, reg, pns.project, init_ok=True, yes=ns.yes)
-            command = {"edit": ["nvim"], "claude": ["claude"], "shell": ["/bin/bash", "-l"]}[cmd]
+            command = {"edit": ["nvim"], "claude": ["claude"], "shell": ["/usr/bin/zsh", "-l"]}[cmd]
             llm, explicit = ns.llm, ns.llm is not None
             if cmd == "edit" and llm is None and LLMConfig(cfg).default:
                 llm = "default"

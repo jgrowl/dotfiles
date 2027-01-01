@@ -277,7 +277,7 @@ Implicit execution paths, and how they are treated:
 | Git hooks (`core.hooksPath=.githooks`, work-tree relative) | seeded checkouts have no hooks config; a hook the agent enables runs only in the sandbox | `dev review` fetches with hooks disabled and never checks out; checking out the review branch in the original would arm its hooks |
 | Neovim `exrc`, project `.nvim.lua` | off (Neovim default; the config does not enable it) | unchanged |
 | Claude project settings (`.claude/settings.json`, `.mcp.json`, `CLAUDE.md`) | affect only the sandbox agent | take effect for host sessions only after merge |
-| shell startup files (`dot_zshrc`, ...) | never sourced (chezmoi names) | only after `chezmoi apply` |
+| shell startup files (`dot_zshrc`, ...) | never sourced (chezmoi names); the image carries the host's deployed zsh configuration, copied into the home volume at start | only after `chezmoi apply` |
 | language servers (lua_ls reads `.luarc.json`) | configuration only | - |
 | testing a changed Neovim config | `devpod-nvim-test dot_config/nvim` (temporary state, no credentials) | - |
 

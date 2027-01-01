@@ -21,6 +21,19 @@ if [ -r "$stamp_src" ] && ! cmp -s "$stamp_src" "$stamp_dst" 2>/dev/null; then
   cp -a /opt/dev-podman/nvim-config "$cfg/nvim"
 fi
 
+# The host's zsh and prompt configuration (~/.zshenv, ~/.config/zsh,
+# ~/.config/starship.toml) is copied over the volume's files whenever the
+# image's copy changes. History and the Zim module cache live next to it in
+# ~/.config/zsh and are left alone.
+sh_src=/opt/dev-podman/shell-config/.dev-podman-stamp
+sh_dst="$cfg/zsh/.dev-podman-stamp"
+if [ -r "$sh_src" ] && ! cmp -s "$sh_src" "$sh_dst" 2>/dev/null; then
+  cp -a /opt/dev-podman/shell-config/. "$HOME/"
+fi
+# Without any startup file, zsh offers its first-run wizard; a host with no
+# zsh configuration gets an empty one instead.
+[ -e "$HOME/.zshenv" ] || : > "$HOME/.zshenv"
+
 # Container-only Neovim additions (clipboard, title, Claude terminal). They go
 # into stdpath('data')/site, which lazy.nvim keeps on 'runtimepath' (it drops
 # $XDG_DATA_DIRS), and are refreshed from the image on every start.

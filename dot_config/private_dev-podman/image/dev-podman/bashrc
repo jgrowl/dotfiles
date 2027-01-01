@@ -13,6 +13,8 @@ case $- in *i*) ;; *) return 0 ;; esac
 # Debian's ~/.bashrc (from /etc/skel, in the home volume) is read after this
 # file and sets its own PS1 and title, both of which show $debian_chroot.
 debian_chroot="devpod:${DEVPOD_PROJECT:-?}"
+# Checkout paths are long; \w in either prompt shows only the last two parts.
+PROMPT_DIRTRIM=2
 PS1='\[\e[1;35m\][devpod:${DEVPOD_PROJECT:-?}]\[\e[0m\] \[\e[1;34m\]\w\[\e[0m\]\$ '
 case "$TERM" in
   xterm*|foot*|alacritty*|tmux*|screen*)

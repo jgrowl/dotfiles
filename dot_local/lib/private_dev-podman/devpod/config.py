@@ -93,6 +93,7 @@ class Config:
         self.proxy_state_dir = os.path.join(self.state_dir, "proxy")
         self.build_ctx_dir = os.path.join(self.state_dir, "build-context")
         self.nvim_config_dir = os.path.join(home, ".config", "nvim")
+        self.home_dir = home
 
     def _load_policy(self):
         policy = {k: dict(v) for k, v in DEFAULT_POLICY.items()}

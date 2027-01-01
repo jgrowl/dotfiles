@@ -292,7 +292,7 @@ def _current_tags(cfg, reg, cat):
             if hist.get(key) and (not plan or hist[key] != plan.tag):
                 dest.setdefault(hist[key], []).append(name + (" (recorded)" if key == "current" else ""))
     try:
-        helper = images.Plan(cfg, cat, ["base"], nvim="none")
+        helper = images.Plan(cfg, cat, ["base"], nvim="none", shell="none")
         current.setdefault(helper.tag, []).append("isolated helper")
         layers |= {s.id for s in helper.layers}
         builders |= {s.id for s in helper.builders.values()}
