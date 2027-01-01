@@ -424,6 +424,16 @@ def main():
                       ("git@github-other:o/r.git", None), ("git@gitlab.com:o/r.git", None)):
         got, _ = gitcfg.classify_url(url, pg.credential)
         check(f"remote URL classification: {url}", got == want, got)
+    from devpod.projects import unmatched_entries
+
+    class FakeReg:
+        def all(self):
+            return [{"id": "unit-0000aaaa", "aliases": ["unit"]}]
+    write(pt, '[projects.unit]\nmounts = "project"\n\n[projects.unit-0000aaaa]\nmemory = "4g"\n\n[projects.typo]\nmounts = "project"\n')
+    check("projects.toml entries naming no registered project are found (aliases and ids match)",
+          unmatched_entries(cfg, FakeReg()) == ["typo"], unmatched_entries(cfg, FakeReg()))
+    write(pt, '[projects.unit]\nmounts = "nonsense"\n')
+    check("an invalid projects.toml is left to the commands that use it", unmatched_entries(cfg, FakeReg()) == [])
     from devpod.projects import settings_label
     check("default scope keeps the existing settings label", settings_label(None, [], ("drives", True)) == settings_label(None, []))
     os.unlink(os.path.join(paths["cfg"], "projects.toml"))

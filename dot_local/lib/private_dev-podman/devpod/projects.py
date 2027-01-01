@@ -237,6 +237,20 @@ class ProjectSettings:
         return out
 
 
+def unmatched_entries(cfg, reg):
+    """[projects.NAME] entries naming no registered alias or id: their settings
+    (mounts, storage, identity, credentials...) silently apply to nothing."""
+    try:
+        names = set(ProjectSettings(cfg).projects)
+    except DevError:
+        return []   # reported by the commands that use the file
+    known = set()
+    for rec in reg.all():
+        known.add(rec["id"])
+        known.update(rec.get("aliases", []))
+    return sorted(names - known)
+
+
 def settings_label(memory, mounts, scope=("drives", True)):
     """Short digest stored on the container to detect changed settings."""
     text = f"{memory or 'none'}|" + "|".join(f"{s}={t}" for s, t in mounts)

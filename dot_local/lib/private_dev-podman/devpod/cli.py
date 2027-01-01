@@ -279,6 +279,10 @@ def cmd_doctor(cfg, reg, rec, network=True):
     if len(parts) >= 2:
         r.add("PASS" if parts[1] == "netavark" else "WARN", "network backend", parts[1])
     subid_checks(r)
+    from .projects import unmatched_entries
+    stray = unmatched_entries(cfg, reg)
+    r.add("WARN" if stray else "PASS", "projects.toml entries name registered projects",
+          ", ".join(f"[projects.{n}] matches none" for n in stray))
     try:
         expected = load_expected(cfg)
         statuses = verify_all(cfg, expected)
@@ -640,6 +644,12 @@ def main(argv=None):
     cfg.ensure_state_dirs()
     reg = Registry(cfg)
     cmd, rest = ns.cmd, ns.rest
+    if cmd != "init":
+        from .projects import unmatched_entries
+        for name in unmatched_entries(cfg, reg):
+            warn(f"projects.toml [projects.{name}] matches no registered project (`dev list` shows aliases "
+                 "and ids), so its settings apply to nothing; rename it, or register the project with "
+                 f"`dev init --alias {name}`")
     try:
         if cmd in ("edit", "claude", "shell"):
             ap = sub_parser(cmd)
