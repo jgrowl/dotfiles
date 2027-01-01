@@ -66,7 +66,10 @@ sudo apt-get update
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ansible chezmoi
 
 if src="$(chezmoi source-path 2>/dev/null)" && [[ -d "$src/.git" ]]; then
-  echo ">> chezmoi is already initialised at $src"
+  echo ">> chezmoi is already initialised at $src; updating it"
+  # An older clone may predate dotfiles-sync; bring it up to date first.
+  git -C "$src" pull --ff-only ||
+    die "could not fast-forward $src (local changes or diverged); fix it and re-run."
 else
   echo ">> Cloning dotfiles from $REPO (answer this machine's questions)"
   chezmoi init "$REPO"
@@ -84,4 +87,6 @@ fi
 
 echo ">> Applying dotfiles and system configuration"
 # The source file is not executable itself; chezmoi sets the bit on deploy.
-exec bash "$src/dot_local/bin/executable_dotfiles-sync" --no-pull
+sync="$src/dot_local/bin/executable_dotfiles-sync"
+[[ -f "$sync" ]] || die "$sync is missing; is $src a clone of the dotfiles repository?"
+exec bash "$sync" --no-pull
