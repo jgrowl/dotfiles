@@ -1,0 +1,6 @@
+# .devpod.toml for a chezmoi dotfiles repository.
+# Host side (projects.toml) should add: mounts = "project", import_untracked = false.
+version = 1
+
+[environment]
+profiles = ["dotfiles"]

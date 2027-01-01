@@ -1,0 +1,6 @@
+# .devpod.toml for a Rust/Leptos (CSR) web app built with Trunk: wasm32 target,
+# wasm-bindgen per Cargo.lock, wasi-sdk, Node and npm for project packages.
+version = 1
+
+[environment]
+profiles = ["web"]

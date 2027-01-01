@@ -43,6 +43,11 @@ dev myproj        # from anywhere, once the alias exists (dev alias myproj)
 | `dev stop` | stop the container, then checkpoint |
 | `dev reinit [PROJECT] [--dry-run] [--full]` | replace the checkout with a fresh copy of the original (see "Reinitialize") |
 | `dev net list\|allow DOMAIN\|reload\|log\|test` | network policy |
+| `dev profiles [show NAME \| check NAME...]` | the profile catalog, one profile's contents, its checks |
+| `dev requirements [approve\|reset] [PROJECT]` | a project's effective, approved and pending requirements; approve at the host |
+| `dev image [build] [PROJECT \| --profiles A,B]` | which image a project uses, whether it needs a rebuild, who shares it; build it |
+| `dev images [--usage] \| dev images prune [--dry-run]` | all environment images, their users and storage; remove unused ones |
+| `dev review [PROJECT]` | proposed commits into a new `review/...` branch of the original (no checkout, no hooks) |
 | `dev --offline ...`, `dev --port 3000 ...` | no network; publish a port on 127.0.0.1 (ports are remembered for the project and apply when its container starts) |
 
 PROJECT is an alias or id from `dev list`. Without it, the project containing
@@ -51,6 +56,43 @@ or (first use) the enclosing Git repository. Launching from a subdirectory
 opens the same subdirectory. A repository nested inside an unregistered one
 is ambiguous; choose with `dev init --root PATH`. A plain directory is
 imported with `dev init --dir PATH`.
+
+## Profile environments
+
+Projects no longer need the whole Mnemosyne-sized image. A project declares
+the tooling it needs in a small `.devpod.toml` at its root, or the host
+selects it in `projects.toml`; the launcher composes an image from reviewed
+profiles (base, node, native, rust, wasm, web, fonts, browsers, python-xml,
+dotfiles, editor), builds only the combinations actually used, and shares
+identical requirements and common prefixes between projects.
+
+```toml
+# .devpod.toml (schema 1: nothing else is allowed)
+version = 1
+
+[environment]
+profiles = ["rust"]
+```
+
+* A new profile from a descriptor needs your approval at a host terminal
+  (`dev requirements approve PROJECT`, or the prompt when a session starts);
+  until then the container starts without it. Formatting, order and
+  removals need none. A project can never set mounts, network, credentials,
+  limits, packages or build steps.
+* The editor (Neovim, CodeCompanion's agents) is added to every project by
+  host policy (`policy.toml [environment] implicit`), not by projects.
+* Projects without a descriptor or host selection keep the legacy image
+  (`localhost/devpod:latest`, built by `dev rebuild`) exactly as before.
+* `mounts = "project"` in `projects.toml` gives a project only its own
+  checkout and build directory (and `/mnt/data` with `data_drive = true`).
+
+* `storage = "protected"` also moves its checkout off the drives, out of
+  reach of projects that mount both drives whole; `data_paths` mounts only
+  chosen directories of `/mnt/data`.
+
+Everyday dotfiles workflow: `GUIDE.md`. Details: `ARCHITECTURE.md` (trust boundaries, profile definitions, image
+identity and reuse, the descriptor schema, approvals, mounts, developing the
+dotfiles safely, storage, recovery, adoption). Examples: `examples/`.
 
 ## tmux window names
 
@@ -93,13 +135,15 @@ starts containers).
 | `~/.config/dev-podman/` | policy, image and proxy build files, allowlist (chezmoi); `drives.toml`, `network/allow.local.txt`, `registry/` (machine-local) | host only |
 | `~/.local/state/dev-podman/backups/<id>/` | checkpoints: content-addressed files, Git bundles, manifests | host only |
 | `~/.local/state/dev-podman/exports/<id>/` | review exports | host only; contents untrusted |
-| `~/.local/share/containers/` | Podman images, containers, per-project home volumes (`devpod-<id>-home`: Claude login, Neovim plugins, Cargo and npm caches) | Podman |
+| `~/.local/state/dev-podman/builds/` | environment image build logs | host only |
+| `~/.local/share/containers/` | Podman images (legacy `localhost/devpod`, profile `localhost/devpod-{env,layer,builder}`), containers, per-project home volumes (`devpod-<id>-home`: Claude login, Neovim plugins, Cargo and npm caches) | Podman |
 | `/mnt/code/workspaces/<path below ~/Code>` | independent checkouts | container-writable |
 | `/mnt/code/build/<id>/` | build outputs (`target` links point here) | container-writable, disposable |
 | `/mnt/data/` | datasets, app state, databases, imports and exports | container-writable |
 
 Nothing under `$HOME` is mounted into any container. Containers see only
-the two drives (read/write at the same paths), their own home volume and
+the two drives (read/write at the same paths), or with `mounts = "project"`
+only their checkout and build directory, plus their own home volume and
 in-memory `/tmp`.
 
 ## What the drives expose
@@ -339,10 +383,17 @@ use: Claude needs `/login`, Neovim reinstalls its plugins.
 
 ## Updating tools
 
-Versions are pinned in `image/Containerfile` (Neovim, Node, Rust toolchain,
-Trunk, wasm-bindgen versions, just, wasi-sdk, Playwright, Claude Code, the
-ACP agent, Gemini CLI). Edit them in the dotfiles source,
-`chezmoi apply ~/.config/dev-podman`, then `dev rebuild`. A project that
+Profile environments: versions are pinned in `profiles/*/Containerfile` and
+`builders/rust/Containerfile`; edit them in the dotfiles source,
+`chezmoi apply ~/.config/dev-podman`, then `dev image build PROJECT` (or let
+the next session build it). Only the changed profile's layer and the ones
+after it are rebuilt, in the environments that contain it.
+
+Legacy image: versions are pinned in `image/Containerfile` (Neovim, Node,
+Rust toolchain, Trunk, wasm-bindgen versions, just, wasi-sdk, Playwright,
+Claude Code, the ACP agent, Gemini CLI); `dev rebuild` builds it. While
+both exist, change a version in both places:
+`scripts/tests/dev-podman/profiles-unit.py` fails when they differ. A project that
 pins another Rust toolchain needs it in `RUST_EXTRA_TOOLCHAINS` (the
 toolchain directory is read-only at runtime). The Neovim configuration is
 copied from `~/.config/nvim` at build time; `dev rebuild` refreshes it (the

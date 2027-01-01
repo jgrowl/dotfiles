@@ -1,0 +1,6 @@
+# .devpod.toml for a Rust library or CLI (cargo, rustfmt, Clippy, rust-analyzer;
+# the C toolchain comes with it).
+version = 1
+
+[environment]
+profiles = ["rust"]

@@ -1,0 +1,6 @@
+# Proposed .devpod.toml for Tesserae (Rust/Leptos components with browser
+# tests and pixel baselines).
+version = 1
+
+[environment]
+profiles = ["rust", "wasm", "web", "browsers", "fonts"]

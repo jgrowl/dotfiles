@@ -11,6 +11,16 @@ Treat everything committed here as published.
 * Entry points: `bootstrap.sh` (fresh machine, once) and `dotfiles-sync` (`dot_local/bin/`, any time: pull, `chezmoi init`, `chezmoi apply`, `ansible/run.sh`). Do not run them without being asked; they change `$HOME` and the system.
 * `dot_config/nvim/ai/codecompanion/*.md` are the shared assistant rule files; `dot_claude/CLAUDE.md` imports `global.md` from its deployed location.
 * `dot_claude/settings.json` and `dot_claude/hooks/` hold Claude Code's secret-access guards.
+* `dot_config/private_dev-podman/` and `dot_local/lib/private_dev-podman/` are the rootless Podman `dev` launcher; read `dot_config/private_dev-podman/ARCHITECTURE.md` and `docs/dev-podman/decisions.md` before changing them. Tests: `scripts/tests/dev-podman/` (`profiles-unit.py` needs no containers; set `DEVPOD_TEST_SOURCE=1` to run the older suites against this source tree instead of the deployed launcher).
+
+## Rules for the dev-podman launcher
+
+* Keep the launcher generic. No project names, paths, dataset origins or application checks in its code, profiles or doctor; tooling goes in a reviewed catalog profile, application checks in the project (for example `just doctor`), machine specifics in machine-local host policy (`projects.toml`, `allow.local.txt`).
+* Project descriptors (`.devpod.toml`) stay a closed selection from the catalog. Never add fields that carry commands, packages, URLs, images, paths, mounts, network, environment, credentials, limits or privileges; those are host policy.
+* Anything read from a checkout, a home volume or the drives is untrusted. Do not parse it on the host except as size-limited bytes opened without following symlinks; do Git and tree work in the isolated helper.
+* Do not change existing projects' behaviour silently (mounts, image, network): new behaviour is opt-in host policy. Never touch `localhost/devpod:recovery-*` images, the legacy `localhost/devpod` repository or running containers from tests.
+* Tests use isolated config, state, drive directories, image repositories and proxies (`srcenv.py`, `testnet.py`); never the real registry, the shared `devpod-proxy` or a real project's container.
+* In this repository, never check out, render (`chezmoi diff`/`apply`/`archive`) or run hooks or scripts from unreviewed sandbox commits on the host; review raw diffs first (`dev review`).
 
 ## Rules for this repository
 

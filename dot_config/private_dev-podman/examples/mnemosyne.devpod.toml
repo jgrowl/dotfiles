@@ -1,0 +1,16 @@
+# Proposed .devpod.toml for Mnemosyne (not written into its checkout).
+# Equivalent to the legacy image: the same 624 Debian packages and tool
+# versions; its gallery suite passed 100/100 (Firefox, Chromium) on it.
+# native is implied by rust and listed for clarity.
+version = 1
+
+[environment]
+profiles = [
+  "rust",
+  "wasm",
+  "web",
+  "browsers",
+  "fonts",
+  "python-xml",
+  "native",
+]

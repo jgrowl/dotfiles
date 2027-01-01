@@ -1,0 +1,29 @@
+# Example machine-local host policy: ~/.config/dev-podman/projects.toml
+# (not managed by chezmoi; never mounted into containers). Keys are project
+# aliases or ids. Everything here is trusted host policy; a project's own
+# .devpod.toml can never set any of it.
+
+# The chezmoi source, developed in a sandbox (ARCHITECTURE.md, "Developing
+# the dotfiles safely"). Register first:
+#   dev --yes init --root ~/.local/share/chezmoi --alias dotfiles
+[projects.dotfiles]
+profiles = ["dotfiles"]        # host-side selection (no descriptor needed)
+mounts = "project"             # only its checkout and build dir; no /mnt/data
+storage = "protected"          # checkout off the drives: whole-drive containers cannot reach it
+import_untracked = false       # leave untracked notes in the original
+review_sensitive = [           # flagged first by `dev review`
+  "dot_local/bin/**", "dot_local/lib/**", "dot_config/private_dev-podman/**",
+  "dot_claude/**", "dot_config/nvim/**", "dot_zshrc", "dot_zshenv", "dot_bashrc",
+  "dot_profile", "dot_config/git/**", "bootstrap.sh", "ansible/**", "scripts/**",
+]
+
+# An existing project keeps its behaviour (both drives, legacy image) until
+# it gets a descriptor or a selection here:
+# [projects.mnemosyne]
+# memory = "24g"
+# profiles = ["rust", "wasm", "web", "browsers", "fonts", "python-xml"]
+
+# A small Rust project with no access to the data drive:
+# [projects.myproj]
+# mounts = "project"
+# permitted = ["rust"]         # ceiling: its descriptor cannot ask for more

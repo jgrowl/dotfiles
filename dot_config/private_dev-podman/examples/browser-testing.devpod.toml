@@ -1,0 +1,9 @@
+# .devpod.toml for a web project with Playwright browser tests and screenshot
+# baselines made on a Debian desktop (fonts gives Noto with all weights).
+version = 1
+
+[environment]
+profiles = ["web", "browsers", "fonts"]
+
+# Optional: a Playwright version from the catalog list (profiles show browsers).
+# versions = { browsers = "1.66.1" }
