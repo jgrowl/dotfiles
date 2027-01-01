@@ -326,7 +326,14 @@ def container_checks(cfg, rec, r):
               "grep -E ' /mnt/(code|data) ' /proc/self/mountinfo | awk '{print \"MNT\", $5, $6, $7}'; "
               "[ -s ~/.claude/.credentials.json ] && echo LOGIN yes || echo LOGIN no; "
               "for t in nvim claude claude-agent-acp rust-analyzer cargo trunk wasm-bindgen just rg fd; do "
-              "command -v $t >/dev/null && echo TOOL $t ok || echo TOOL $t missing; done")
+              "command -v $t >/dev/null && echo TOOL $t ok || echo TOOL $t missing; done; "
+              "sh -lc 'echo LOGINSH ok' 2>&1 | tail -1 | sed 's/^/LOGINSH_OUT /'; "
+              "echo MEMMAX $(cat /sys/fs/cgroup/memory.max 2>/dev/null); "
+              "\"${WASI_SDK_PATH:-/opt/wasi-sdk}\"/bin/clang --version 2>/dev/null | head -1 | sed 's/^/WASI /'; "
+              "for b in \"${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}\"/chromium-*/chrome-linux*/chrome "
+              "\"${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}\"/firefox-*/firefox/firefox "
+              "\"${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}\"/webkit-*/minibrowser-gtk/MiniBrowser; do "
+              "[ -x \"$b\" ] && echo BROWSER $(basename $(dirname $(dirname $b))) $(ldd $b 2>/dev/null | grep -c 'not found'); done")
     p = podman.exec_capture(rec["id"], ["/bin/bash", "-c", script], timeout=60)
     out = (p.stdout or b"").decode(errors="replace").splitlines()
     if out:
@@ -344,6 +351,13 @@ def container_checks(cfg, rec, r):
         elif line.startswith("TOOL "):
             _, t, s = line.split()
             r.add("PASS" if s == "ok" else "FAIL", f"tool {t}")
+    ls = [line[len("LOGINSH_OUT "):] for line in out if line.startswith("LOGINSH_OUT ")]
+    r.add("PASS" if ls == ["LOGINSH ok"] else "FAIL", "POSIX login shell (sh -lc)", clean(ls[0] if ls else "no output"))
+    wasi = [line[5:] for line in out if line.startswith("WASI ")]
+    r.add("PASS" if wasi else "FAIL", "wasi-sdk clang", clean(wasi[0]) if wasi else "missing")
+    browsers = [line.split()[1:] for line in out if line.startswith("BROWSER ")]
+    r.add("PASS" if browsers and all(b[1] == "0" for b in browsers) else "FAIL", "Playwright browsers (missing libraries)",
+          ", ".join(f"{b[0]}: {b[1]}" for b in browsers) or "none in $PLAYWRIGHT_BROWSERS_PATH")
     login = [line for line in out if line.startswith("LOGIN ")]
     if login and login[0] == "LOGIN yes":
         r.add("PASS", "Claude login state present in the project volume")

@@ -16,9 +16,22 @@ project handoff and contains no host conversation history.
 * Build outputs belong under `$DEVPOD_BUILD_DIR` (on `/mnt/code/build/`).
   A `target` symlink in the checkout may already point there.
 * Tools: Neovim, Git, Rust (rustup toolchain in `/opt/rustup`, read-only),
-  rust-analyzer, clippy, rustfmt, wasm32 target, trunk, wasm-bindgen, just,
-  watchexec, tree-sitter, Node/npm, ripgrep, fd, Python 3.
+  rust-analyzer, clippy, rustfmt, wasm32 target, trunk, just, watchexec,
+  tree-sitter, Node/npm, ripgrep, fd, Python 3.
   `/opt/dev-podman/versions.txt` lists versions.
+* `wasm-bindgen` runs the version the nearest `Cargo.lock` requires;
+  `devpod-wasm-bindgen list` shows what is installed, and
+  `devpod-wasm-bindgen install VERSION` builds a missing one into `$HOME`.
+* wasi-sdk in `/opt/wasi-sdk` (`$WASI_SDK_PATH`, `$WASI_SYSROOT`).
+* Playwright's Chromium, Firefox and WebKit in `$PLAYWRIGHT_BROWSERS_PATH`
+  (`/opt/ms-playwright`, read-only); `npx playwright install` cannot run
+  here. A project needing another Playwright version needs an image rebuild.
+* Fonts: the image's only (Noto core and extra weights, Liberation, DejaVu, Noto
+  Color Emoji); host fonts are not visible. Python modules for the system
+  `python3` come from Debian packages (lxml is installed); `pip install
+  --user` is not picked up by `python3 -I`.
+* The container has a memory limit (`cat /sys/fs/cgroup/memory.max`); a
+  process that exceeds it is killed. `systemd-run` is not available.
 * `$HOME` (`/home/dev`) is a persistent per-project volume: Claude login,
   Neovim plugins, Cargo and npm caches.
 

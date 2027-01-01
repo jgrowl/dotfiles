@@ -1,21 +1,26 @@
-# dev-podman: interactive shell setup inside the development container.
-# Sourced from /etc/bash.bashrc (interactive shells) and /etc/profile.d.
+# dev-podman: interactive Bash setup inside the development container.
+# Sourced from /etc/bash.bashrc. Other shells (dash for `sh -lc`) never read
+# this file; the environment every shell gets is in /etc/profile.d/zz-dev-podman.sh.
 
-export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
-case ":$PATH:" in
-  *":$CARGO_HOME/bin:"*) ;;
-  *) PATH="$CARGO_HOME/bin:$HOME/.local/bin:$PATH" ;;
+# Bash only, interactive only (a login dash sets PS1 too, so PS1 is no test).
+[ -n "${BASH_VERSION:-}" ] || return 0
+case $- in *i*) ;; *) return 0 ;; esac
+
+# Non-login shells (Neovim's :terminal) need the same PATH.
+. /etc/profile.d/zz-dev-podman.sh
+
+# Make the sandbox obvious: project alias and container in every prompt.
+# Debian's ~/.bashrc (from /etc/skel, in the home volume) is read after this
+# file and sets its own PS1 and title, both of which show $debian_chroot.
+debian_chroot="devpod:${DEVPOD_PROJECT:-?}"
+PS1='\[\e[1;35m\][devpod:${DEVPOD_PROJECT:-?}]\[\e[0m\] \[\e[1;34m\]\w\[\e[0m\]\$ '
+case "$TERM" in
+  xterm*|foot*|alacritty*|tmux*|screen*)
+    PS1="\[\e]0;devpod:${DEVPOD_PROJECT:-?} \w\a\]$PS1" ;;
 esac
-export PATH
-
-if [ -n "${PS1:-}" ]; then
-  # Make the sandbox obvious: project alias and container in every prompt.
-  PS1='\[\e[1;35m\][devpod:${DEVPOD_PROJECT:-?}]\[\e[0m\] \[\e[1;34m\]\w\[\e[0m\]\$ '
-  case "$TERM" in
-    xterm*|foot*|alacritty*|tmux*|screen*)
-      PS1="\[\e]0;devpod:${DEVPOD_PROJECT:-?} \w\a\]$PS1" ;;
-  esac
-  alias ls='ls --color=auto'
-  alias vim='nvim --clean'
-  [ -r /usr/share/bash-completion/bash_completion ] && . /usr/share/bash-completion/bash_completion
+alias ls='ls --color=auto'
+alias vim='nvim --clean'
+# Login shells already loaded completion through /etc/profile.d/bash_completion.sh.
+if [ -z "${BASH_COMPLETION_VERSINFO:-}" ] && [ -r /usr/share/bash-completion/bash_completion ]; then
+  . /usr/share/bash-completion/bash_completion
 fi

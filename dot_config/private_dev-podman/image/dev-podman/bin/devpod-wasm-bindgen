@@ -1,0 +1,140 @@
+#!/usr/bin/python3 -I
+"""wasm-bindgen version selection for the development container.
+
+wasm-bindgen's CLI must equal the `wasm-bindgen` crate version in the
+project's Cargo.lock, and different workspaces pin different versions. The
+image keeps several versions side by side (/opt/wasm-bindgen/<version>);
+more can be installed into the persistent home volume
+(~/.local/share/devpod/wasm-bindgen/<version>). Nothing is selected
+globally:
+
+  wasm-bindgen, wasm-bindgen-test-runner, wasm2es6js
+      (symlinks to this script in /opt/tools/bin) run the version required
+      by the nearest Cargo.lock above the current directory, or
+      $DEVPOD_WASM_BINDGEN_VERSION if set. Outside a project with
+      wasm-bindgen, the newest installed version runs.
+  devpod-wasm-bindgen list
+      installed versions and the one this directory needs
+  devpod-wasm-bindgen install [VERSION]
+      build VERSION (default: the one this directory needs) from crates.io
+      with `cargo install --locked` into the home volume
+  devpod-wasm-bindgen which
+      print the binary that would run here
+
+A missing version exits with status 127 and a hint; Trunk then downloads
+its own copy, as it does without the image's tools.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+TOOLS = ("wasm-bindgen", "wasm-bindgen-test-runner", "wasm2es6js")
+IMAGE_ROOT = "/opt/wasm-bindgen"
+USER_ROOT = os.path.join(os.path.expanduser("~"), ".local", "share", "devpod", "wasm-bindgen")
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+LOCK_RE = re.compile(r'^\[\[package\]\]\s*\nname = "wasm-bindgen"\s*\nversion = "([^"]+)"', re.M)
+
+
+def vkey(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def installed():
+    found = {}
+    for root in (USER_ROOT, IMAGE_ROOT):  # the image wins on duplicates
+        try:
+            names = os.listdir(root)
+        except OSError:
+            continue
+        for v in names:
+            if VERSION_RE.match(v) and os.path.isfile(os.path.join(root, v, "bin", "wasm-bindgen")):
+                found[v] = os.path.join(root, v)
+    return found
+
+
+def required(start=None):
+    """(version or None, Cargo.lock path or None, reason)."""
+    env = os.environ.get("DEVPOD_WASM_BINDGEN_VERSION", "").strip()
+    if env:
+        if not VERSION_RE.match(env):
+            sys.exit(f"devpod-wasm-bindgen: invalid DEVPOD_WASM_BINDGEN_VERSION {env!r}")
+        return env, None, "DEVPOD_WASM_BINDGEN_VERSION"
+    d = os.path.realpath(start or os.getcwd())
+    while True:
+        lock = os.path.join(d, "Cargo.lock")
+        if os.path.isfile(lock):
+            try:
+                with open(lock, encoding="utf-8", errors="replace") as f:
+                    versions = sorted(set(LOCK_RE.findall(f.read())), key=vkey)
+            except OSError:
+                versions = []
+            if len(versions) > 1:
+                sys.exit(f"devpod-wasm-bindgen: {lock} has several wasm-bindgen versions ({', '.join(versions)}); "
+                         "set DEVPOD_WASM_BINDGEN_VERSION")
+            return (versions[0] if versions else None), lock, "Cargo.lock"
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None, None, "no Cargo.lock"
+        d = parent
+
+
+def select(tool):
+    have = installed()
+    want, lock, why = required()
+    if want is None:
+        if not have:
+            sys.stderr.write("devpod-wasm-bindgen: no wasm-bindgen installed\n")
+            sys.exit(127)
+        want = max(have, key=vkey)
+    if want not in have:
+        src = f" (required by {lock})" if lock else f" (from {why})"
+        sys.stderr.write(f"devpod-wasm-bindgen: wasm-bindgen {want}{src} is not installed; "
+                         f"installed: {', '.join(sorted(have, key=vkey)) or 'none'}.\n"
+                         f"  devpod-wasm-bindgen install {want}   builds it into the home volume\n")
+        sys.exit(127)
+    return os.path.join(have[want], "bin", tool)
+
+
+def cmd_install(args):
+    want = args[0] if args else required()[0]
+    if not want:
+        sys.exit("devpod-wasm-bindgen: no version given and none required here")
+    if not VERSION_RE.match(want):
+        sys.exit(f"devpod-wasm-bindgen: invalid version {want!r}")
+    if want in installed():
+        print(f"wasm-bindgen {want} already installed: {installed()[want]}")
+        return 0
+    root = os.path.join(USER_ROOT, want)
+    print(f"building wasm-bindgen-cli {want} (cargo install --locked) into {root}", flush=True)
+    return subprocess.call(["cargo", "install", "--locked", "--root", root, "wasm-bindgen-cli", "--version", want])
+
+
+def main():
+    name = os.path.basename(sys.argv[0])
+    if name in TOOLS:
+        path = select(name)
+        os.execv(path, [path, *sys.argv[1:]])
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    if args[0] == "list":
+        have = installed()
+        want, lock, why = required()
+        for v in sorted(have, key=vkey):
+            print(f"{v:<10} {have[v]}{'   <- required here' if v == want else ''}")
+        if want and want not in have:
+            print(f"{want:<10} (not installed; required by {lock or why})")
+        return 0
+    if args[0] == "which":
+        print(select("wasm-bindgen"))
+        return 0
+    if args[0] == "install":
+        return cmd_install(args[1:])
+    sys.exit(f"devpod-wasm-bindgen: unknown command {args[0]!r} (list, which, install)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

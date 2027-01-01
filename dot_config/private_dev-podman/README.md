@@ -340,13 +340,112 @@ use: Claude needs `/login`, Neovim reinstalls its plugins.
 ## Updating tools
 
 Versions are pinned in `image/Containerfile` (Neovim, Node, Rust toolchain,
-trunk, wasm-bindgen (must match `Cargo.lock`), just, Claude Code, the ACP
-agent). Edit them in the dotfiles source, `chezmoi apply ~/.config/dev-podman`,
-then `dev rebuild`. A project that pins another Rust toolchain needs it in
-`RUST_EXTRA_TOOLCHAINS` (the toolchain directory is read-only at runtime).
-The Neovim configuration is copied from `~/.config/nvim` at build time;
-`dev rebuild` refreshes it (the container keeps its previous copy as
-`~/.config/nvim.prev`).
+Trunk, wasm-bindgen versions, just, wasi-sdk, Playwright, Claude Code, the
+ACP agent, Gemini CLI). Edit them in the dotfiles source,
+`chezmoi apply ~/.config/dev-podman`, then `dev rebuild`. A project that
+pins another Rust toolchain needs it in `RUST_EXTRA_TOOLCHAINS` (the
+toolchain directory is read-only at runtime). The Neovim configuration is
+copied from `~/.config/nvim` at build time; `dev rebuild` refreshes it (the
+container keeps its previous copy as `~/.config/nvim.prev`).
+`/opt/dev-podman/versions.txt` in the container lists what an image holds.
+Image builds have ordinary network access; the runtime proxy policy is
+separate and unchanged by them.
+
+### Login shells
+
+`/etc/profile.d/zz-dev-podman.sh` (`image/dev-podman/profile.sh`) is POSIX
+and only sets `CARGO_HOME` and `PATH`; it is what `sh -lc` (dash; Trunk
+hooks run this way) reads. Debian's `/etc/profile` replaces `PATH`, so this
+file restores the image's tool directories (Node, Cargo, Trunk,
+wasm-bindgen; the build writes the image's `PATH` into it) after
+`~/.cargo/bin` and `~/.local/bin`. The prompt, aliases and Bash completion
+are in `/opt/dev-podman/bashrc`, read from `/etc/bash.bashrc` by interactive
+Bash only; the prompt marker reaches Debian's `~/.bashrc` through
+`debian_chroot` (`(devpod:myproj)`). The `DEVPOD_*` variables are container
+environment variables, so every process sees them, whatever the shell.
+
+### Browsers (Playwright)
+
+The image carries the Chromium, Firefox and WebKit builds of each version in
+`PLAYWRIGHT_VERSIONS` in `/opt/ms-playwright` (read-only, shared by all
+projects), installed at image build together with the system libraries from
+Playwright's own table for this Debian release (`install --with-deps`).
+`PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright` is set for every process, so
+recipes that use a per-project download directory only when the variable is
+unset get the image's browsers. A project's `@playwright/test` and other
+packages stay in its own `package.json` and lockfile (`npm ci` works through
+the proxy); the runtime proxy does not allow Playwright's download host.
+Firefox runs with `MOZ_ASSUME_USER_NS=0`: in a rootless container its
+sandbox can create a user namespace but not chroot inside it, which crashes
+its content processes; with the variable it keeps its seccomp sandbox
+without the namespace layer. Chromium runs without its own sandbox
+(Playwright's default); the container is the boundary.
+
+Upgrade: add the new version to `PLAYWRIGHT_VERSIONS` (browser directories
+are named by revision, so versions coexist), `dev rebuild`, update the
+project's lockfile, and drop the old version at a later rebuild. A project
+whose Playwright version is not in the list fails with "Executable doesn't
+exist" naming the missing revision.
+
+### Fonts and Python modules
+
+Browsers and other fontconfig users see the fonts in the image only (the
+host's fonts are not mounted). Besides what Playwright's dependency table
+installs (Liberation, Noto Color Emoji, ...), the image has
+`fonts-noto-core`, so "Noto Sans" and the other core Noto families resolve
+as on a desktop host; without it fontconfig substitutes DejaVu Sans and
+screenshot comparisons made on the host fail. DejaVu (`fonts-dejavu-core`,
+`fonts-dejavu-mono`) is installed explicitly: Noto alone satisfies
+fontconfig's dependency, and without DejaVu the default monospace font would
+change. The generic families then resolve as on a Debian desktop with both
+installed: `sans-serif` Noto Sans, `serif` Noto Serif, `monospace` DejaVu
+Sans Mono. Check with `fc-match 'Noto Sans'` and `fc-match monospace`.
+
+`fonts-noto-extra` adds the intermediate weights (Thin to Black, plus the
+condensed widths). `fonts-noto-core` has only Regular and Bold, and the CSS
+font-matching rules draw weight 600 with Bold and 500 with Regular, so text
+set at `font-weight: 500` or `600` in `system-ui`/`sans-serif` looks
+heavier or lighter than on a desktop that has the full family. Small
+differences pass a screenshot tolerance; narrow elements do not. It adds
+about 350 MB to the image.
+
+Fonts a page needs for identical rendering everywhere are better shipped by
+the project as web fonts; the image's set only makes the container match a
+typical Debian desktop. To see which installed faces a page actually uses,
+Chromium's DevTools protocol reports them per element
+(`CSS.getPlatformFontsForNode`).
+
+Python tools run with the system interpreter (`/usr/bin/python3`, often as
+`python3 -I`, which ignores user site-packages), so their modules come from
+Debian packages in the image: `python3-lxml` for SVG processing. Add others
+to the same `apt-get install` line; a project that needs many should use
+its own virtual environment (`python3-venv` is installed).
+
+### wasm-bindgen
+
+The CLI must equal the `wasm-bindgen` crate in a workspace's `Cargo.lock`,
+and workspaces differ, so no version is installed globally.
+`wasm-bindgen`, `wasm-bindgen-test-runner` and `wasm2es6js` run the version
+the nearest `Cargo.lock` above the current directory requires
+(`DEVPOD_WASM_BINDGEN_VERSION` overrides). The image keeps the versions in
+`WASM_BINDGEN_VERSIONS` side by side under `/opt/wasm-bindgen/`; another one
+is built reproducibly into the project's home volume with
+`devpod-wasm-bindgen install [VERSION]` (`cargo install --locked` from
+crates.io through the proxy). `devpod-wasm-bindgen list` shows what is
+installed and what the current directory needs. A missing version exits
+with status 127, and Trunk then downloads its own copy.
+
+### wasi-sdk
+
+wasi-sdk (`WASI_SDK_VERSION`) is unpacked into `/opt/wasi-sdk` from the
+WebAssembly/wasi-sdk GitHub release and verified against `WASI_SDK_SHA256`.
+The release publishes no checksum file or signed attestation; the pinned
+value was checked against GitHub's own asset digest and an independent
+download. `WASI_SDK_PATH=/opt/wasi-sdk` and
+`WASI_SYSROOT=/opt/wasi-sdk/share/wasi-sysroot` are set for every process.
+To upgrade, change the version, tag and checksum together: take the
+checksum from the release's asset digest (GitHub API or `gh release view`)
+and confirm it against a download.
 
 ## Per-project settings: memory and read-only data
 

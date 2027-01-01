@@ -20,8 +20,13 @@ ARG RUST_TOOLCHAIN=1.100.0
 ARG RUST_EXTRA_TOOLCHAINS=""
 ARG RUST_TARGETS="wasm32-unknown-unknown"
 ARG TRUNK_VERSION=0.21.14
-# Must equal the wasm-bindgen version in a project's Cargo.lock.
-ARG WASM_BINDGEN_VERSION=0.2.129
+# wasm-bindgen CLI versions kept side by side in /opt/wasm-bindgen/<version>.
+# The CLI must equal the wasm-bindgen crate in a project's Cargo.lock, and
+# workspaces differ, so nothing is chosen globally: devpod-wasm-bindgen runs
+# the version the nearest Cargo.lock requires. Others can be built into the
+# home volume at runtime (`devpod-wasm-bindgen install`); add the common ones
+# here so they need no build.
+ARG WASM_BINDGEN_VERSIONS="0.2.129 0.2.130 0.2.131"
 ARG JUST_VERSION=1.59.0
 ARG WATCHEXEC_VERSION=2.8.0
 ARG TREE_SITTER_VERSION=0.26.11
@@ -47,7 +52,10 @@ RUN set -eu; \
 
 # One layer per tool so a version change rebuilds only that tool.
 RUN cargo install --locked --root /opt/tools trunk --version "${TRUNK_VERSION}"
-RUN cargo install --locked --root /opt/tools wasm-bindgen-cli --version "${WASM_BINDGEN_VERSION}"
+RUN set -eu; for v in ${WASM_BINDGEN_VERSIONS}; do \
+      cargo install --locked --root "/opt/wasm-bindgen/$v" wasm-bindgen-cli --version "$v"; \
+      rm -f "/opt/wasm-bindgen/$v/.crates.toml" "/opt/wasm-bindgen/$v/.crates2.json"; \
+    done
 RUN cargo install --locked --root /opt/tools just --version "${JUST_VERSION}"
 RUN cargo install --locked --root /opt/tools watchexec-cli --version "${WATCHEXEC_VERSION}"
 RUN cargo install --locked --root /opt/tools tree-sitter-cli --version "${TREE_SITTER_VERSION}"
@@ -64,19 +72,41 @@ ARG NODE_SHA256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
 ARG CLAUDE_CODE_VERSION=2.1.319
 ARG CLAUDE_AGENT_ACP_VERSION=0.101.0
 ARG GEMINI_CLI_VERSION=0.74.1
+# wasi-sdk: clang/wasm-ld and a WASI sysroot for C code compiled to wasm
+# (for example swisseph-sys). SHA-256 of the release archive, checked
+# against GitHub's asset digest and an independent download.
+ARG WASI_SDK_VERSION=32.0
+ARG WASI_SDK_TAG=wasi-sdk-32
+ARG WASI_SDK_SHA256=55fc523ebfbc98f69d1034fcfcb83d1ff5610cd9ab7eceef6cd097a30ba4ef93
+# Playwright browser builds baked into /opt/ms-playwright, one set per listed
+# version (revision-named directories, so versions coexist). Use the versions
+# in the projects' package-lock.json files; to upgrade, add the new version,
+# `dev rebuild`, then drop the old one. The system libraries are Playwright's
+# own table for this Debian release (install --with-deps).
+ARG PLAYWRIGHT_VERSIONS="1.66.1"
+ARG PLAYWRIGHT_BROWSERS="chromium firefox webkit"
 ARG DEV_UID=1000
 ARG DEV_GID=1000
 
 # Native build dependencies follow the host's dev package set where projects
 # need them (OpenSSL, SQLite, compression, fonts for SVG/PDF tooling).
+# python3-lxml: SVG tooling run with the system interpreter (`python3 -I`,
+# so a virtualenv or pip install is not an option). fonts-noto-core: Noto
+# Sans and the other core Noto families, which screenshot baselines made on
+# a desktop host expect; fontconfig otherwise falls back to DejaVu Sans.
+# fonts-noto-extra: the intermediate weights (Medium 500, SemiBold 600, ...);
+# core has only Regular and Bold, so CSS weight 600 would render as Bold.
+# fonts-dejavu-core/-mono are listed explicitly: fonts-noto-core would
+# otherwise satisfy fontconfig's font dependency instead of them, removing
+# DejaVu and making Noto Mono the default monospace font.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git less procps psmisc file xz-utils unzip zip gzip bzip2 zstd \
       ripgrep fd-find jq tree bash-completion locales tzdata man-db \
       build-essential pkg-config cmake clang lld gdb \
-      python3 python3-venv \
+      python3 python3-venv python3-lxml \
       libssl-dev libsqlite3-dev sqlite3 zlib1g-dev liblzma-dev libbz2-dev libzstd-dev \
-      libfontconfig-dev libfreetype-dev \
+      libfontconfig-dev libfreetype-dev fontconfig fonts-dejavu-core fonts-dejavu-mono fonts-noto-core fonts-noto-extra \
       lazygit \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && sed -i 's/^# *en_GB.UTF-8/en_GB.UTF-8/; s/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
@@ -103,9 +133,36 @@ RUN set -eu; \
       "@google/gemini-cli@${GEMINI_CLI_VERSION}"; \
     npm cache clean --force; rm -rf /root/.npm
 
+RUN set -eu; \
+    curl -fsSLo /tmp/wasi-sdk.tgz \
+      "https://github.com/WebAssembly/wasi-sdk/releases/download/${WASI_SDK_TAG}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"; \
+    echo "${WASI_SDK_SHA256}  /tmp/wasi-sdk.tgz" | sha256sum -c -; \
+    tar -C /opt --no-same-owner -xzf /tmp/wasi-sdk.tgz; rm /tmp/wasi-sdk.tgz; \
+    test -x "/opt/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux/bin/clang"; \
+    ln -s "wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux" /opt/wasi-sdk
+
+# The browser dependencies bring a setuid D-Bus helper (useless here:
+# no-new-privileges, no capabilities) and create an empty /run/user, which
+# would be copied into the container's /run tmpfs; both are removed.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN set -eu; \
+    mkdir -p /opt/ms-playwright; \
+    for v in ${PLAYWRIGHT_VERSIONS}; do \
+      npx --yes "playwright@$v" install --with-deps ${PLAYWRIGHT_BROWSERS}; \
+    done; \
+    rm -rf /root/.npm /var/lib/apt/lists/* /opt/ms-playwright/.links; \
+    chmod -R a+rX,go-w /opt/ms-playwright; \
+    chmod u-s,g-s /usr/lib/dbus-1.0/dbus-daemon-launch-helper 2>/dev/null || true; \
+    rmdir /run/user 2>/dev/null || true
+# Firefox's sandbox can create a user namespace in a rootless container but
+# not chroot inside it, so its content processes crash. This makes it use
+# its seccomp-only sandbox instead (the content sandbox stays on).
+ENV MOZ_ASSUME_USER_NS=0
+
 COPY --from=rust /opt/rustup /opt/rustup
 COPY --from=rust /opt/cargo/bin /opt/cargo/bin
 COPY --from=rust /opt/tools /opt/tools
+COPY --from=rust /opt/wasm-bindgen /opt/wasm-bindgen
 
 RUN groupadd -g "${DEV_GID}" dev \
  && useradd -m -u "${DEV_UID}" -g dev -s /bin/bash -d /home/dev dev
@@ -116,9 +173,11 @@ RUN set -eu; \
     chmod 0755 /opt/dev-podman/bin/*; \
     find /opt/dev-podman -type d -exec chmod 0755 {} +; \
     find /opt/dev-podman -type f ! -path '*/bin/*' -exec chmod 0644 {} +; \
-    install -m 0644 /opt/dev-podman/bashrc /etc/profile.d/zz-dev-podman.sh; \
-    cp /opt/dev-podman/bashrc /etc/bash.bashrc.d-dev-podman; \
-    printf '\n[ -r /etc/bash.bashrc.d-dev-podman ] && . /etc/bash.bashrc.d-dev-podman\n' >> /etc/bash.bashrc; \
+    sed "s#@IMAGE_PATH@#${PATH}#" /opt/dev-podman/profile.sh > /etc/profile.d/zz-dev-podman.sh; \
+    chmod 0644 /etc/profile.d/zz-dev-podman.sh; ! grep -q @IMAGE_PATH@ /etc/profile.d/zz-dev-podman.sh; \
+    printf '\n[ -r /opt/dev-podman/bashrc ] && . /opt/dev-podman/bashrc\n' >> /etc/bash.bashrc; \
+    for t in wasm-bindgen wasm-bindgen-test-runner wasm2es6js; do ln -s /opt/dev-podman/bin/devpod-wasm-bindgen "/opt/tools/bin/$t"; done; \
+    ln -s /opt/dev-podman/bin/devpod-wasm-bindgen /opt/tools/bin/devpod-wasm-bindgen; \
     { \
       echo "image_built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
       echo "debian=$(cat /etc/debian_version)"; \
@@ -133,7 +192,10 @@ RUN set -eu; \
       echo "rust_analyzer=$(RUSTUP_HOME=/opt/rustup rust-analyzer --version)"; \
       echo "rust_targets=$(RUSTUP_HOME=/opt/rustup rustup target list --installed | tr '\n' ' ')"; \
       echo "trunk=$(trunk --version)"; \
-      echo "wasm_bindgen=$(wasm-bindgen --version)"; \
+      echo "wasm_bindgen=$(ls /opt/wasm-bindgen | tr '\n' ' ')"; \
+      echo "wasi_sdk=$(cat /opt/wasi-sdk/VERSION | head -1) ($(/opt/wasi-sdk/bin/clang --version | head -1))"; \
+      echo "playwright=${PLAYWRIGHT_VERSIONS}"; \
+      echo "playwright_browsers=$(ls /opt/ms-playwright | tr '\n' ' ')"; \
       echo "just=$(just --version)"; \
       echo "watchexec=$(watchexec --version | head -1)"; \
       echo "tree_sitter=$(tree-sitter --version)"; \
@@ -141,9 +203,14 @@ RUN set -eu; \
       echo "ripgrep=$(rg --version | head -1)"; \
       echo "fd=$(fdfind --version)"; \
       echo "python=$(python3 --version)"; \
+      echo "python_lxml=$(dpkg-query -W -f '${Version}' python3-lxml)"; \
+      echo "fonts_noto_core=$(dpkg-query -W -f '${Version}' fonts-noto-core)"; \
+      echo "fonts_noto_extra=$(dpkg-query -W -f '${Version}' fonts-noto-extra)"; \
     } > /opt/dev-podman/versions.txt
 
 ENV RUSTUP_HOME=/opt/rustup \
+    WASI_SDK_PATH=/opt/wasi-sdk \
+    WASI_SYSROOT=/opt/wasi-sdk/share/wasi-sysroot \
     LANG=en_GB.UTF-8 \
     EDITOR=nvim VISUAL=nvim \
     DISABLE_AUTOUPDATER=1 \
