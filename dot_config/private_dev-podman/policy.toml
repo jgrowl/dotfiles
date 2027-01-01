@@ -34,6 +34,10 @@ proxy_image = "localhost/devpod-proxy:latest"
 # Size of the in-memory /tmp of each development container.
 tmp_size = "4g"
 pids_limit = 8192
+# Container memory limit (swap is not added on top): "auto" is half the
+# host's RAM, "none" disables it, or a size such as "24g". Per-project values
+# go in the machine-local projects.toml (see README).
+memory = "auto"
 # Stop the project's container when its last attached session exits.
 stop_when_idle = true
 

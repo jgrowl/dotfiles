@@ -26,6 +26,7 @@ DEFAULT_POLICY = {
         "proxy_image": "localhost/devpod-proxy:latest",
         "tmp_size": "4g",
         "pids_limit": 8192,
+        "memory": "auto",
         "stop_when_idle": True,
     },
     "network": {

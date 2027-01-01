@@ -256,7 +256,10 @@ def container_state(pid):
     }
 
 
-def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_aliases=()):
+def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_aliases=(), memory=None,
+                      ro_mounts=(), settings_label=""):
+    """memory: limit in bytes (swap is not added on top) or None.
+    ro_mounts: validated [(host path, target below /mnt/ro)] (devpod.projects)."""
     pid = rec["id"]
     c = cfg.policy["container"]
     n = cfg.policy["network"]
@@ -265,6 +268,7 @@ def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_alia
         "run", "-d", "--rm", "--name", container_name(pid), "--hostname", rec.get("aliases", [pid])[0][:63],
         "--label", f"devpod.project={pid}", "--label", f"devpod.mounts={mounts_label}",
         "--label", f"devpod.network={'offline' if offline else 'proxy'}",
+        "--label", f"devpod.settings={settings_label}",
         "--userns=keep-id:uid=1000,gid=1000", "--user", "1000:1000", "--passwd=false",
         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--http-proxy=false",
         "--read-only", "--read-only-tmpfs=false", "--init", "--tz=local",
@@ -274,6 +278,11 @@ def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_alia
         "--tmpfs", "/var/tmp:rw,nosuid,nodev,size=1g,mode=1777",
         "-v", f"{volume_name(pid)}:/home/dev:rw,nosuid,nodev",
     ]
+    if memory:
+        argv += ["--memory", str(int(memory)), "--memory-swap", str(int(memory))]
+    for src, dst in ro_mounts:
+        argv += ["--mount", f"type=bind,source={src},destination={dst},ro=true,bind-propagation=rprivate,"
+                            "bind-nonrecursive=true,nosuid,nodev,noexec"]
     for d in drives:
         argv += ["-v", f"{d.path}:{d.path}:rw,bind,private,nosuid,nodev"]
     env = {

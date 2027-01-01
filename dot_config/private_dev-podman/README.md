@@ -347,3 +347,33 @@ then `dev rebuild`. A project that pins another Rust toolchain needs it in
 The Neovim configuration is copied from `~/.config/nvim` at build time;
 `dev rebuild` refreshes it (the container keeps its previous copy as
 `~/.config/nvim.prev`).
+
+## Per-project settings: memory and read-only data
+
+`~/.config/dev-podman/projects.toml` (machine-local, not managed by chezmoi):
+
+```toml
+[projects.myproj]           # alias or project id
+memory = "40g"              # "auto", "none" or a size
+readonly_mounts = [
+  { source = "~/Code/myproj/datasets/reference", target = "/mnt/ro/reference" },
+]
+```
+
+* Memory: the container gets `--memory` and an equal `--memory-swap` (no
+  swap on top). Without an entry the policy default `container.memory`
+  applies: `"auto"`, half the host's RAM. When the container's processes
+  exceed it, the kernel kills one inside the container (usually the largest,
+  such as a runaway build or test); the host session is unaffected. There is
+  no per-command cap inside the container (`systemd-run` needs the host's
+  user manager): rely on the container limit, or run the command on the host
+  under `systemd-run --user --scope -p MemoryMax=...`.
+* Read-only mounts: one host directory or file each, below `/mnt/ro/`,
+  `ro,nosuid,nodev,noexec`, without submounts. The home directory itself,
+  `~/.config`, SSH and GPG directories, credential and browser stores, the
+  launcher's code and state, runtime sockets, system directories, the
+  drives, and anything containing one of them are refused. A project that
+  expects data at a path in its checkout can link to the mount (an ignored
+  symlink).
+* Both apply when the container next starts; `dev status` shows the
+  configured values and whether the running container differs.

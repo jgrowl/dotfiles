@@ -122,6 +122,16 @@ def cmd_status(cfg, reg, rec):
               f"{st['labels'].get('devpod.network', '?')}, sessions attached: {len(live_sessions(cfg, rec['id']))}")
     else:
         print(f"container   {podman.container_name(rec['id'])}: not running")
+    try:
+        from .projects import describe, settings_label
+        limit, src, mounts = describe(cfg, rec)
+        stale = st and st["running"] and st["labels"].get("devpod.settings") != settings_label(limit, mounts)
+        print(f"memory      {human_bytes(limit) if limit else 'no limit'} ({src})"
+              + ("  [running container differs: applies after `dev stop`]" if stale else ""))
+        for s_, t_ in mounts:
+            print(f"read-only   {t_} <- {s_}")
+    except DevError as e:
+        print(f"memory      configuration error: {e}")
     print(f"baseline    {rec.get('baseline')}")
     from .reinit import check_journal
     check_journal(rec, sys.stdout)
@@ -287,9 +297,22 @@ def container_checks(cfg, rec, r):
     so = hc.get("SecurityOpt") or []
     r.add("PASS" if any("no-new-privileges" in s for s in so) else "FAIL", "no-new-privileges", ",".join(so))
     mounts = raw.get("Mounts") or []
+    from .projects import describe
+    try:
+        _, _, ro_cfg = describe(cfg, rec)
+    except DevError as e:
+        ro_cfg = []
+        r.add("FAIL", "projects.toml", str(e))
+    allowed_ro = {(s_, t_) for s_, t_ in ro_cfg}
     srcs = sorted({m.get("Source", "") for m in mounts if m.get("Type") == "bind"})
-    bad = [s for s in srcs if s not in cfg.drive_paths]
-    r.add("PASS" if not bad else "FAIL", "bind mounts are only the two drives", ", ".join(srcs + bad))
+    bad = [m.get("Source", "") for m in mounts if m.get("Type") == "bind" and m.get("Source") not in cfg.drive_paths
+           and not ((m.get("Source"), m.get("Destination")) in allowed_ro and not m.get("RW"))]
+    r.add("PASS" if not bad else "FAIL", "bind mounts: the two drives, configured read-only mounts",
+          ", ".join(srcs) + (f"; unexpected: {', '.join(bad)}" if bad else ""))
+    mem = hc.get("Memory") or 0
+    r.add("PASS" if mem else "INFO", "container memory limit",
+          f"{human_bytes(mem)}, swap {'none' if hc.get('MemorySwap') == mem else human_bytes(hc.get('MemorySwap') or 0)}"
+          if mem else "none")
     for m in mounts:
         if m.get("Type") == "bind":
             r.add("PASS" if "rprivate" in m.get("Propagation", "") or m.get("Propagation") in ("private", "")

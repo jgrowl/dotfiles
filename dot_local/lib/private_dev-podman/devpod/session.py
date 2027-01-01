@@ -12,6 +12,7 @@ from .registry import find_git_root
 from .util import DevError, FileLock, clean, info, is_locked, warn
 from .llm import LLMConfig, RelayServer, secrets_pipe
 from .llm import resolve as resolve_llm
+from .projects import describe as describe_settings, settings_label
 from .tmux import PaneLabel, label_for
 from .workflow import RW, _code_rel, init_project, safe_checkpoint
 
@@ -163,6 +164,8 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
         raise missing_workspace_error(rec)
     pid = rec["id"]
     offline = offline or cfg.policy["network"]["mode"] == "offline"
+    memory, _, ro_mounts = describe_settings(cfg, rec)
+    label = settings_label(memory, ro_mounts)
     with reg.project_lock(pid):
         st = podman.container_state(pid)
         want_mounts = ",".join(f"{d.path}={d.mount_id}" for d in drives)
@@ -179,6 +182,9 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
                                "(the container stops with the last one) or run `dev stop`, then retry.")
             if ports and set(map(int, ports)) - set(rec.get("ports", [])):
                 warn("new ports apply after `dev stop` and a fresh start")
+            if st["labels"].get("devpod.settings") != label:
+                warn("the memory limit or read-only mounts in projects.toml changed since this container "
+                     "started; they apply after `dev stop` and a fresh start (`dev status` shows both)")
             return "offline" if running_offline else "proxy"
         if st:
             podman.stop_container(pid)
@@ -200,7 +206,8 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
         except DevError as e:
             warn(f"LLM configuration ignored for this container: {e}")
             aliases = []
-        podman.run_dev_container(cfg, rec, drives, offline, rec.get("ports", []), _host_env_extra(cfg), aliases)
+        podman.run_dev_container(cfg, rec, drives, offline, rec.get("ports", []), _host_env_extra(cfg), aliases,
+                                 memory=memory, ro_mounts=ro_mounts, settings_label=label)
         _write_handoff(cfg, rec)
         info(f"container {podman.container_name(pid)} started ({'offline' if offline else 'network via proxy'})")
     return "offline" if offline else "proxy"
