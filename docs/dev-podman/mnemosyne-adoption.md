@@ -93,7 +93,55 @@ Trunk 0.21.14, Node 24.24.0 (UnoCSS via npm), Playwright 1.66.1, Noto
 core + extra, python3-lxml: exactly the catalog's pins. Memory: the policy
 default (half of RAM, 31 GiB here) unless set in `projects.toml`.
 
-## Switching Mnemosyne (when the user decides)
+## Status: switched (2027-01-01)
+
+Mnemosyne runs in the profile environment with `mounts = "project"` and
+`data_paths = ["/mnt/data/datasets"]` (the entry in step 1 below, in the
+machine-local `projects.toml`). Switched with the procedure below; results:
+
+* `project-switch.py switch`, with the intended scope declared: project
+  state unchanged (HEAD, every ref, index, uncommitted and untracked
+  content, ignored paths, stash, recursive submodules, `target` link, build
+  directory, dependency caches, Claude login present); every container
+  setting except the declared mounts unchanged (memory and swap, pids,
+  capabilities, read-only root, no-new-privileges, network, labels); mounts
+  exactly the checkout, the build directory, `/mnt/data/datasets` and the
+  home volume, all read/write. All validation checks passed, including the
+  machine-local switch checks (UnoCSS hook via `sh -lc`, swisseph-sys for
+  wasm32 with `/opt/wasi-sdk`), the three browser engines rendering Noto
+  Sans, CodeCompanion and `dev doctor`.
+* Images: the profile environment has the legacy image's Debian packages at
+  the same versions, the same global npm packages, Rust toolchain, targets
+  and environment variables; only the `versions.txt` layout and the
+  `devpod-nvim-test` link differ.
+* In the container: `just datasets-check`, `datasets-status` (all 19 links
+  valid, the mapped identities included), `datasets-verify`,
+  `datasets-verify-full` (recorded SHA-256s match; datasets without a
+  record are skipped by the tool), `build-space`, and the cheap checks
+  `build-storage-check`, `fmt-check`, `check`, `web-ui-check`, `check-web`,
+  `ephem-check` pass. A temporary probe directory below
+  `/mnt/data/datasets` was written and removed. The dataset origins answer
+  through the proxy; other sites and direct connections are refused.
+* No longer visible inside: the rest of `/mnt/code` and `/mnt/data`
+  (including `/mnt/data/build`, `backups`, `staefcraeft-heldout`,
+  `staefcraeft-eval`, `soma-work`), other projects, the host home, the
+  launcher and its configuration, sockets and agents.
+
+Features affected by the narrower mounts (application code unchanged):
+
+* `crates/staefcraeft/scripts/eval/m17.sh` writes to
+  `/mnt/data/staefcraeft-eval` by default. In the container, set
+  `STAEFCRAEFT_EVAL_OUT` to a directory below `$DEVPOD_BUILD_DIR` (managed,
+  writable), or add the path to `data_paths` if results must live there.
+* Two soma script docstrings suggest `/mnt/data/soma-work` as scratch; any
+  directory under `$DEVPOD_BUILD_DIR/tmp` serves.
+* The `/mnt/data/build` mentions are host-side fallbacks (used only when
+  `DEVPOD_BUILD_DIR` is unset) and the host build root that container
+  cleanup refuses; nothing inside needs them.
+* Historical symlinks in some dataset test fixtures point into the host
+  home; they were already dangling inside the container before the switch.
+
+## Switching Mnemosyne (procedure, as used)
 
 No checkout, build directory, home volume or dataset moves: the registry
 record keeps its paths (drive storage), only the image and the mounts change.
@@ -114,17 +162,18 @@ record keeps its paths (drive storage), only the image and the mounts change.
    `dev status mnemosyne` (mounts line), `dev image build mnemosyne`
    (reuses `localhost/devpod-env` layers; minutes at most).
 3. With a session open:
-   `DEVPOD_SWITCH_EXPECT_IMAGE=<tag from dev image mnemosyne> scripts/tests/dev-podman/project-switch.py mnemosyne snapshot /tmp/mn-pre.json`;
+   `scripts/tests/dev-podman/project-switch.py mnemosyne snapshot FILE`;
    close every session; then
-   `DEVPOD_SWITCH_EXPECT_IMAGE=<tag> scripts/tests/dev-podman/project-switch.py mnemosyne switch /tmp/mn-pre.json`.
-   With `mounts = "project"` the mount comparison reports the expected
-   difference (`mounts`); verify the new list is exactly the checkout, the
-   build dir and the data paths (`dev status mnemosyne`, `dev doctor mnemosyne`).
+   `DEVPOD_SWITCH_EXPECT_IMAGE=<tag from dev image mnemosyne> DEVPOD_SWITCH_EXPECT_SCOPE=project DEVPOD_SWITCH_EXPECT_DATA=/mnt/data/datasets scripts/tests/dev-podman/project-switch.py mnemosyne switch FILE`.
+   The declared scope makes the new mounts an exact expectation (checkout,
+   build dir, data paths, home volume) instead of a difference.
 4. In the container: `just verify`-style checks, the gallery
    (`just web-ui-browser-tests`), a dataset update that writes below
    `/mnt/data/datasets`, and the machine-local switch checks.
 
-Rollback: remove the `[projects.mnemosyne]` entry (and a descriptor, if
+Rollback (checked: the recovery tag and `localhost/devpod:latest` are still
+`0cc1896bd476`; the checkout, build directory and home volume are shared by
+both images and were not changed): remove the `[projects.mnemosyne]` entry (and a descriptor, if
 added), `dev requirements reset mnemosyne`, close the sessions,
 `dev stop mnemosyne`; the next start uses `localhost/devpod:latest` and both
 drives again. If that tag ever moves:
