@@ -36,6 +36,15 @@ in the dotfiles repository, `docs/dev-podman/decisions.md`.
 * Project containers' egress goes only through the allowlisting proxy. No
   profile, descriptor or approval changes mounts, network, credentials,
   capabilities or limits.
+* The one host-state mount: each container sees its own launcher-written
+  Git configuration read-only at `/run/devpod/git` (identity, owner list,
+  URL rewrites; never a secret).
+* GitHub credentials (optional, per project, host policy) are resolved on
+  the host and handed to the running container's memory (Git's
+  credential-cache). This is a deliberate exception to "no credentials
+  inside" (decision D13): while loaded, anything running as the container
+  user can use that token, so its fine-grained scope on GitHub is the
+  boundary. README.md, "Git identity and GitHub".
 
 ## Three responsibilities
 

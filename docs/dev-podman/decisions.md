@@ -207,3 +207,38 @@ before and identity check after start as the checkout.
 **Reason.** A project that needs its datasets read/write does not need the
 rest of the data drive (other projects' data, private evaluation data,
 programs the host runs).
+
+## D13. Project Git identities and GitHub credentials inside containers (2027-01-01)
+
+**Decision.** The owner changed the earlier policy (no authenticated GitHub
+access in containers). Host policy in `projects.toml` now assigns each
+project an optional Git identity and an optional GitHub credential:
+
+* Identity: a launcher-written, read-only file is Git's global
+  configuration in the container (`GIT_CONFIG_GLOBAL`); it includes the
+  home's own Git files, then sets the identity and `user.useConfigOnly`.
+  The host identity is no longer copied into containers.
+* Credential: a 1Password reference to a fine-grained personal access
+  token, resolved on the host with the existing resolver and written to the
+  stdin of a small helper that stores it in Git's `credential-cache` daemon
+  in the container (memory, lifetime-limited, gone at stop). Git reaches it
+  only through that helper, configured at Git's command scope, which answers
+  only for `https://github.com/` and the credential's owners. SSH URLs
+  (`github.com` and configured host aliases) are rewritten to HTTPS with
+  `insteadOf`; Cargo uses the Git CLI.
+
+**Alternatives.** A dedicated SSH key with an agent socket per container
+(needs direct SSH egress or an SSH-over-proxy path, a new socket exposure,
+and keys are not repository-scoped like fine-grained tokens); a
+`credential-store` file (plaintext on the home volume and in checkpoints);
+the token in an environment variable (visible to every process and in
+`podman inspect`/exec metadata); a launcher-side credential server (more
+code and a host service for no gain over Git's own cache).
+
+**Consequences.** Ordinary `fetch`/`pull`/`push`, recursive submodules and
+Cargo Git dependencies work inside. A loaded token is usable by anything
+running as the container user; the token's repository selection and
+permissions limit the damage, and pushing remains an owner decision for
+agents (CONTAINER.md), not something the launcher can enforce. `dev review`
+stays for unpublished and sensitive changes.
+

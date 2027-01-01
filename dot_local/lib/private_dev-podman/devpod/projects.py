@@ -41,6 +41,12 @@ never set them):
                                    # /mnt/data, read/write at the same paths
     import_untracked = false       # leave untracked files out of the import
     review_sensitive = ["dot_local/lib/**"]   # extra paths `dev review` flags
+    git_identity = "work"          # a [git.identities.NAME] for commits (gitcfg.py)
+    github_credential = "work"     # a [github.credentials.NAME] (gitcfg.py)
+
+Top-level [git.identities.NAME] and [github.credentials.NAME] tables define
+the identities and GitHub credentials (1Password references only) that
+projects select; see gitcfg.py.
 """
 
 import hashlib
@@ -54,7 +60,7 @@ SIZE_RE = re.compile(r"^([0-9]+)([kmg]?)$", re.I)
 TARGET_RE = re.compile(r"^/mnt/ro(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){1,4}$")
 MIN_MEMORY = 2 << 30
 KEYS = {"memory", "readonly_mounts", "profiles", "versions", "implicit", "permitted", "mounts", "data_drive",
-        "import_untracked", "review_sensitive", "storage", "data_paths"}
+        "import_untracked", "review_sensitive", "storage", "data_paths", "git_identity", "github_credential"}
 PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 GLOB_RE = re.compile(r"^[A-Za-z0-9._*?/\[\]-]{1,200}$")
 
@@ -103,14 +109,19 @@ class ProjectSettings:
             data = {}
         except tomllib.TOMLDecodeError as e:
             raise DevError(f"{self.path}: {e}") from e
-        unknown = set(data) - {"projects"}
+        unknown = set(data) - {"projects", "git", "github"}
         if unknown:
             raise DevError(f"{self.path}: unknown section(s) {', '.join(sorted(unknown))}")
+        from .gitcfg import parse_sections, validate_project
+        self.identities, self.credentials = parse_sections(data, self.path)
         self.projects = data.get("projects", {})
+        if not isinstance(self.projects, dict):
+            raise DevError(f"{self.path}: [projects] must be a table")
         for name, entry in self.projects.items():
             if not isinstance(entry, dict) or set(entry) - KEYS:
                 raise DevError(f"{self.path}: [projects.{name}] allows only {', '.join(sorted(KEYS))}")
             self._validate(name, entry)
+            validate_project(name, entry, self.identities, self.credentials, self.path)
 
     def _validate(self, name, e):
         where = f"{self.path} [projects.{name}]"
@@ -224,6 +235,20 @@ class ProjectSettings:
             targets.add(tgt)
             out.append((real, tgt))
         return out
+
+
+def unmatched_entries(cfg, reg):
+    """[projects.NAME] entries naming no registered alias or id: their settings
+    (mounts, storage, identity, credentials...) silently apply to nothing."""
+    try:
+        names = set(ProjectSettings(cfg).projects)
+    except DevError:
+        return []   # reported by the commands that use the file
+    known = set()
+    for rec in reg.all():
+        known.add(rec["id"])
+        known.update(rec.get("aliases", []))
+    return sorted(names - known)
 
 
 def settings_label(memory, mounts, scope=("drives", True)):

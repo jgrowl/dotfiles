@@ -63,6 +63,13 @@ These rules apply in every project and interaction unless a repository-specific 
 * Do not use credentials beyond their configured and task-relevant purpose.
 * Stop and ask when required authority or intended scope is genuinely unclear.
 
+## Git publishing
+
+* Development containers may hold a GitHub credential for the project's repositories. Having it does not authorize publishing.
+* Push only what the user asked to publish, to the repository and branch they named.
+* Never, unless the user explicitly asks for that specific action: force-push; delete or rewrite remote branches or tags; change repository settings, permissions or administration; publish packages or releases; push private or personal data; or push to repositories outside the task.
+* Keep commit authorship as configured; do not change Git identities or set author overrides.
+
 ## Sensitive data
 
 * Do not read, display, transmit, or commit credentials, tokens, private keys, cookies, or unrelated personal data.

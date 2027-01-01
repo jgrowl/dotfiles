@@ -179,6 +179,7 @@ RUN set -eu; \
     for t in wasm-bindgen wasm-bindgen-test-runner wasm2es6js; do ln -s /opt/dev-podman/bin/devpod-wasm-bindgen "/opt/tools/bin/$t"; done; \
     ln -s /opt/dev-podman/bin/devpod-wasm-bindgen /opt/tools/bin/devpod-wasm-bindgen; \
     ln -s /opt/dev-podman/bin/devpod-nvim-test /usr/local/bin/devpod-nvim-test; \
+    ln -s /opt/dev-podman/bin/devpod-git /usr/local/bin/devpod-git; \
     { \
       echo "image_built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
       echo "debian=$(cat /etc/debian_version)"; \

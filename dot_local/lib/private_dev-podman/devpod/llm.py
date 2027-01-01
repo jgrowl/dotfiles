@@ -142,6 +142,45 @@ def _op_env():
     return env
 
 
+def op_inject(cfg, resolver, refs, prefix="op-refs"):
+    """Resolve {NAME: op:// reference} with one `inject` call of the 1Password
+    CLI on the host (shared by LLM keys and GitHub credentials).
+
+    Returns ({NAME: value}, None) or ({}, reason). The template file holds
+    references only; values come back on a pipe and are never logged. The
+    CLI's prompts use this terminal."""
+    if not os.path.isfile(resolver) or not os.access(resolver, os.X_OK):
+        return {}, f"the 1Password CLI ({resolver}) is not installed"
+    tmp_dir = os.path.join(cfg.state_dir, "tmp")
+    os.makedirs(tmp_dir, mode=0o700, exist_ok=True)
+    tmpl = os.path.join(tmp_dir, f"{prefix}-{pysecrets.token_hex(6)}")
+    fd = os.open(tmpl, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        for name, ref in refs.items():
+            f.write(f"{name}={{{{ {ref} }}}}\n")
+    try:
+        proc = subprocess.run([resolver, "inject", "--in-file", tmpl], env=_op_env(),
+                              stdin=None if sys.stdin.isatty() else subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=None, timeout=300)
+        rc, out = proc.returncode, proc.stdout
+    except KeyboardInterrupt:
+        rc, out = -1, b""
+        print(file=sys.stderr)
+    except subprocess.TimeoutExpired:
+        rc, out = -2, b""
+    finally:
+        os.unlink(tmpl)
+    if rc != 0:
+        return {}, {-1: "cancelled", -2: "timed out"}.get(rc, "1Password resolution failed or was cancelled")
+    got = {}
+    for line in out.decode("utf-8", "replace").split("\n"):
+        k, sep, v = line.partition("=")
+        if sep and k in refs:
+            got[k] = v
+    del out
+    return got, None
+
+
 def resolve(cfg, llm, chosen, explicit):
     """Resolve the chosen providers' secrets on the host.
 
@@ -152,47 +191,18 @@ def resolve(cfg, llm, chosen, explicit):
     env_values, file_values, failed = {}, {}, []
     op_items = [p for p in chosen if p.op]
     if op_items:
-        if not os.path.isfile(llm.resolver) or not os.access(llm.resolver, os.X_OK):
-            failed += [(p, f"the 1Password CLI ({llm.resolver}) is not installed") for p in op_items]
+        info(f"resolving {', '.join(p.name for p in op_items)} with 1Password on the host ...")
+        got, why = op_inject(cfg, llm.resolver, {p.env: p.op for p in op_items}, prefix="llm-refs")
+        if why:
+            failed += [(p, why) for p in op_items]
         else:
-            tmp_dir = os.path.join(cfg.state_dir, "tmp")
-            os.makedirs(tmp_dir, mode=0o700, exist_ok=True)
-            tmpl = os.path.join(tmp_dir, f"llm-refs-{pysecrets.token_hex(6)}")
-            # The template holds 1Password references only, never values.
-            fd = os.open(tmpl, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(fd, "w") as f:
-                for p in op_items:
-                    f.write(f"{p.env}={{{{ {p.op} }}}}\n")
-            info(f"resolving {', '.join(p.name for p in op_items)} with 1Password on the host ...")
-            try:
-                proc = subprocess.run([llm.resolver, "inject", "--in-file", tmpl], env=_op_env(),
-                                      stdin=None if sys.stdin.isatty() else subprocess.DEVNULL,
-                                      stdout=subprocess.PIPE, stderr=None, timeout=300)
-                rc, out = proc.returncode, proc.stdout
-            except KeyboardInterrupt:
-                rc, out = -1, b""
-                print(file=sys.stderr)
-            except subprocess.TimeoutExpired:
-                rc, out = -2, b""
-            finally:
-                os.unlink(tmpl)
-            if rc != 0:
-                why = {-1: "cancelled", -2: "timed out"}.get(rc, "1Password resolution failed or was cancelled")
-                failed += [(p, why) for p in op_items]
-            else:
-                lines = out.decode("utf-8", "replace").split("\n")
-                got = {}
-                for line in lines:
-                    k, sep, v = line.partition("=")
-                    if sep and ENV_RE.match(k):
-                        got[k] = v
-                for p in op_items:
-                    v = got.get(p.env, "")
-                    if not v or "{{" in v:
-                        failed.append((p, "no value returned"))
-                    else:
-                        env_values[p.env] = v
-            del out
+            for p in op_items:
+                v = got.get(p.env, "")
+                if not v or "{{" in v:
+                    failed.append((p, "no value returned"))
+                else:
+                    env_values[p.env] = v
+            del got
     for p in chosen:
         if not p.file:
             continue

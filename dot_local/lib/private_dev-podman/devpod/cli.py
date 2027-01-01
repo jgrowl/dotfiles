@@ -24,7 +24,7 @@ from .workflow import export_review, init_project, original_diff, render_diff, r
 
 COMMANDS = {"edit", "claude", "shell", "run", "status", "diff", "export", "backup", "restore", "doctor", "rebuild",
             "stop", "init", "reinit", "alias", "list", "net", "setup-drives", "help", "profiles", "requirements",
-            "image", "images", "review"}
+            "image", "images", "review", "github"}
 USAGE = """\
 usage: dev [--offline] [--port N] [--llm[=P,..]|--no-llm] [PROJECT]
                                                  open Neovim in the project's container;
@@ -44,6 +44,9 @@ usage: dev [--offline] [--port N] [--llm[=P,..]|--no-llm] [PROJECT]
        dev setup-drives [--force]
        dev review [PROJECT]                      import proposed commits into a new review branch
                                                  of the original (no checkout, hooks disabled)
+       dev github status|login|logout [PROJECT]  the project's Git identity and GitHub credential
+                                                 (1Password on the host; memory-only in the container)
+       dev github remotes [PROJECT] [--dry-run]  add missing origin remotes in the checkout
 
 Environments (profiles, descriptors, approvals, images):
        dev profiles [show NAME | check [NAME...] [--image IMG]]
@@ -155,6 +158,12 @@ def cmd_status(cfg, reg, rec):
                                                     if req.needs_approval else ""))
         except DevError as e:
             print(f"environment error: {e}")
+        from .gitcfg import ProjectGit
+        pg = ProjectGit(ps, rec)
+        print(f"git         identity {pg.identity.key + ' (' + pg.identity.email + ')' if pg.identity else 'none'}; "
+              f"GitHub {pg.credential.key if pg.credential else 'none'} (`dev github status`)"
+              + ("  [running container differs: applies after `dev stop`]"
+                 if st and st["running"] and st["labels"].get("devpod.git") != pg.label else ""))
     except DevError as e:
         print(f"memory      configuration error: {e}")
     print(f"baseline    {rec.get('baseline')}")
@@ -270,6 +279,10 @@ def cmd_doctor(cfg, reg, rec, network=True):
     if len(parts) >= 2:
         r.add("PASS" if parts[1] == "netavark" else "WARN", "network backend", parts[1])
     subid_checks(r)
+    from .projects import unmatched_entries
+    stray = unmatched_entries(cfg, reg)
+    r.add("WARN" if stray else "PASS", "projects.toml entries name registered projects",
+          ", ".join(f"[projects.{n}] matches none" for n in stray))
     try:
         expected = load_expected(cfg)
         statuses = verify_all(cfg, expected)
@@ -365,7 +378,8 @@ def container_checks(cfg, rec, r):
     except DevError as e:
         ro_cfg = []
         r.add("FAIL", "projects.toml", str(e))
-    allowed_ro = {(s_, t_) for s_, t_ in ro_cfg}
+    from .gitcfg import GIT_DIR_IN_CONTAINER, host_dir
+    allowed_ro = {(s_, t_) for s_, t_ in ro_cfg} | {(host_dir(cfg, rec), GIT_DIR_IN_CONTAINER)}
     from .projects import ProjectSettings
     scope, data = ProjectSettings(cfg).mount_scope(rec)
     rw_allowed = set(cfg.drive_paths) if scope == "drives" else \
@@ -431,11 +445,53 @@ def container_checks(cfg, rec, r):
     ls = [line[len("LOGINSH_OUT "):] for line in out if line.startswith("LOGINSH_OUT ")]
     r.add("PASS" if ls == ["LOGINSH ok"] else "FAIL", "POSIX login shell (sh -lc)", clean(ls[0] if ls else "no output"))
     profile_checks(cfg, rec, st, r)
+    git_checks(cfg, rec, st, r)
     login = [line for line in out if line.startswith("LOGIN ")]
     if login and login[0] == "LOGIN yes":
         r.add("PASS", "Claude login state present in the project volume")
     else:
         r.add("PEND", "Claude login", "run `dev claude`, then /login (browser handoff on the host)")
+
+
+def git_checks(cfg, rec, st, r):
+    """Git identity and GitHub setup of the running container (never a secret)."""
+    from .gitcfg import ProjectGit, container_status, write_config
+    from .projects import ProjectSettings
+    try:
+        pg = ProjectGit(ProjectSettings(cfg), rec)
+        write_config(cfg, pg)   # what the next session would see
+    except DevError as e:
+        r.add("FAIL", "Git identity / GitHub policy", str(e))
+        return
+    if st["labels"].get("devpod.git") != pg.label:
+        r.add("WARN", "Git identity / GitHub setup", "the container predates the current policy; `dev stop`, then start")
+        return
+    p = podman.exec_capture(rec["id"], ["/bin/sh", "-c", "cd \"$DEVPOD_WORKSPACE\" 2>/dev/null; "
+                                        "printf 'NAME %s\\nEMAIL %s\\n' \"$(git config user.name)\" \"$(git config user.email)\"; "
+                                        "git config --show-scope --show-origin --get user.email | sed 's/^/ORIGIN /'"], timeout=30)
+    lines = (p.stdout or b"").decode(errors="replace").splitlines()
+    got = {l.split(" ", 1)[0]: l.split(" ", 1)[1] if " " in l else "" for l in lines}
+    eff = f"{got.get('NAME', '')} <{got.get('EMAIL', '')}>"
+    origin = clean(got.get("ORIGIN", "none").split("\t")[0])
+    if pg.identity:
+        want = f"{pg.identity.name} <{pg.identity.email}>"
+        r.add("PASS" if eff == want else "WARN", f"Git identity in the checkout ({pg.identity.key})",
+              clean(eff) + ("" if eff == want else f" from {origin} (project identity: {want}; a repository-local "
+                            "or GIT_AUTHOR_* setting overrides it)"))
+    else:
+        r.add("INFO", "Git identity", (f"{clean(eff)} from {origin}" if got.get("EMAIL") else "none: commits are "
+              "refused until projects.toml assigns git_identity") + " (no project identity assigned)")
+    if not pg.credential:
+        r.add("INFO", "GitHub credential", "none assigned (projects.toml github_credential)")
+        return
+    cs = container_status(rec["id"])
+    if cs is None:
+        r.add("WARN", f"GitHub credential {pg.credential.key}", "helper unavailable in this image (rebuild: `dev image build`)")
+    elif cs.get("loaded") == "yes":
+        r.add("PASS", f"GitHub credential {pg.credential.key}", f"loaded (until {cs.get('expires', '?')}); "
+              f"owners {', '.join(pg.credential.owners)}")
+    else:
+        r.add("INFO", f"GitHub credential {pg.credential.key}", "not loaded: `dev github login` (local work is unaffected)")
 
 
 def profile_checks(cfg, rec, st, r):
@@ -588,6 +644,12 @@ def main(argv=None):
     cfg.ensure_state_dirs()
     reg = Registry(cfg)
     cmd, rest = ns.cmd, ns.rest
+    if cmd != "init":
+        from .projects import unmatched_entries
+        for name in unmatched_entries(cfg, reg):
+            warn(f"projects.toml [projects.{name}] matches no registered project (`dev list` shows aliases "
+                 "and ids), so its settings apply to nothing; rename it, or register the project with "
+                 f"`dev init --alias {name}`")
     try:
         if cmd in ("edit", "claude", "shell"):
             ap = sub_parser(cmd)
@@ -680,6 +742,9 @@ def main(argv=None):
         if cmd == "images":
             from .envcli import cmd_images
             return cmd_images(cfg, reg, rest)
+        if cmd == "github":
+            from .gitcfg import cmd_github
+            return cmd_github(cfg, reg, resolve, rest)
         if cmd == "review":
             from .review import run as review_run
             rec, _, _ = project_arg(cfg, reg, rest, "review")

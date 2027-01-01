@@ -23,6 +23,7 @@ RUN set -eu; \
     chmod 0644 /etc/profile.d/zz-dev-podman.sh; ! grep -q @IMAGE_PATH@ /etc/profile.d/zz-dev-podman.sh; \
     printf '\n[ -r /opt/dev-podman/bashrc ] && . /opt/dev-podman/bashrc\n' >> /etc/bash.bashrc; \
     printf '\n[ -r /etc/profile.d/zz-dev-podman.sh ] && emulate sh -c ". /etc/profile.d/zz-dev-podman.sh"\n' >> /etc/zsh/zshenv; \
+    ln -s /opt/dev-podman/bin/devpod-git /usr/local/bin/devpod-git; \
     if [ -e /usr/local/bin/nvim ]; then ln -s /opt/dev-podman/bin/devpod-nvim-test /usr/local/bin/devpod-nvim-test; fi; \
     { echo "image_built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; sh /opt/dev-podman/environment/versions.sh; } \
       > /opt/dev-podman/versions.txt; \

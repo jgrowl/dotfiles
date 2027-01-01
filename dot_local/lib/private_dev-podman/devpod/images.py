@@ -131,7 +131,7 @@ def copy_shell_config(cfg, dst):
 def shell_digest(cfg):
     """Digest of what copy_shell_config would copy."""
     import tempfile
-    with tempfile.TemporaryDirectory(dir=cfg.state_dir) as t:
+    with tempfile.TemporaryDirectory() as t:
         return copy_shell_config(cfg, os.path.join(t, "s"))
 
 

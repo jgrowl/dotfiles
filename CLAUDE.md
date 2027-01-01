@@ -20,6 +20,7 @@ Treat everything committed here as published.
 * Anything read from a checkout, a home volume or the drives is untrusted. Do not parse it on the host except as size-limited bytes opened without following symlinks; do Git and tree work in the isolated helper.
 * Do not change existing projects' behaviour silently (mounts, image, network): new behaviour is opt-in host policy. Never touch `localhost/devpod:recovery-*` images, the legacy `localhost/devpod` repository or running containers from tests.
 * Tests use isolated config, state, drive directories, image repositories and proxies (`srcenv.py`, `testnet.py`); never the real registry, the shared `devpod-proxy` or a real project's container.
+* Project Git identities and GitHub credentials are host policy (`projects.toml`, `devpod/gitcfg.py`). A credential reaches a container only as a 1Password-resolved value on a helper's stdin, into Git's in-memory credential cache; never put tokens in files, environment variables, arguments, images, labels or logs. Test with canary tokens (`github-e2e.py`), never real ones.
 * In this repository, never check out, render (`chezmoi diff`/`apply`/`archive`) or run hooks or scripts from unreviewed sandbox commits on the host; review raw diffs first (`dev review`).
 
 ## Rules for this repository

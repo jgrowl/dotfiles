@@ -1,0 +1,109 @@
+#!/bin/sh
+# dev-podman: Git identity and GitHub diagnostics inside the container.
+#
+#   devpod-git status [DIR]      effective identity (and where it comes from)
+#                                of DIR and every nested repository, GitHub
+#                                credential state, URL rewriting of remotes
+#   devpod-git remotes [--origin URL] [--dry-run] [DIR]
+#                                add missing `origin` remotes: the root's from
+#                                --origin (the launcher passes the original
+#                                checkout's URL), each submodule's from its
+#                                .gitmodules entry. Existing remotes are never
+#                                changed; differences are reported.
+#
+# Never prints credentials; URLs are shown without user information.
+set -u
+PATH=/usr/bin:/bin:$PATH
+export PATH
+
+redact() { sed -E 's#(https?://)[^/@[:space:]]+@#\1#g'; }
+
+repos() {
+  # The repository at $1 and every nested one (submodules and others),
+  # skipping build outputs and dependencies.
+  find "$1" \( -name node_modules -o -name target -o -name .cargo \) -prune -o \
+       \( -name .git \( -type d -o -type f \) \) -print 2>/dev/null | sed 's#/\.git$##' | sort
+}
+
+status() {
+  dir=${1:-${DEVPOD_WORKSPACE:-.}}
+  echo "project identity (launcher, read-only): $(git config --file /run/devpod/git/config user.name 2>/dev/null || echo none) <$(git config --file /run/devpod/git/config user.email 2>/dev/null || echo none)>"
+  for v in GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL; do
+    eval "x=\${$v:-}"
+    [ -z "$x" ] || echo "environment override: $v is set (takes precedence over every configuration)"
+  done
+  echo "GitHub credential: $(/opt/dev-podman/bin/git-credential-devpod devpod-status 2>/dev/null | tr '\n' ' ')"
+  echo
+  printf '%-46s %-40s %s\n' REPOSITORY "EFFECTIVE IDENTITY" SOURCE
+  repos "$dir" | while IFS= read -r r; do
+    rel=${r#"$dir"}; rel=${rel#/}; [ -n "$rel" ] || rel=.
+    n=$(git -C "$r" config user.name 2>/dev/null)
+    e=$(git -C "$r" config user.email 2>/dev/null)
+    o=$(git -C "$r" config --show-scope --show-origin --get user.email 2>/dev/null)
+    scope=$(printf '%s' "$o" | cut -f1)
+    file=$(printf '%s' "$o" | cut -f2)
+    case "$scope:$file" in
+      global:file:/run/devpod/git/config) src="project (launcher policy)" ;;
+      global:*) src="home file ${file#file:}" ;;
+      local:*|worktree:*) src="repository override (.git/config)" ;;
+      command:*) src="command line (-c)" ;;
+      :) src="none: commits are refused" ;;
+      *) src="$scope ${file#file:}" ;;
+    esac
+    printf '%-46s %-40s %s\n' "$rel" "$n <$e>" "$src"
+  done
+  echo
+  echo "remotes (as configured -> as used):"
+  repos "$dir" | while IFS= read -r r; do
+    rel=${r#"$dir"}; rel=${rel#/}; [ -n "$rel" ] || rel=.
+    git -C "$r" remote 2>/dev/null | while IFS= read -r name; do
+      u=$(git -C "$r" config --get "remote.$name.url" 2>/dev/null)
+      used=$(git -C "$r" ls-remote --get-url "$name" 2>/dev/null)
+      printf '  %s %s: %s -> %s\n' "$rel" "$name" "$u" "$used" | redact
+    done
+  done
+}
+
+remotes() {
+  origin= dry=
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --origin) origin=$2; shift 2 ;;
+      --dry-run) dry=1; shift ;;
+      *) break ;;
+    esac
+  done
+  dir=${1:-${DEVPOD_WORKSPACE:-.}}
+  act() { if [ -n "$dry" ]; then echo "  would: $*"; else "$@"; fi; }
+  cur=$(git -C "$dir" config --get remote.origin.url 2>/dev/null || true)
+  if [ -n "$origin" ]; then
+    if [ -z "$cur" ]; then
+      echo ". origin -> $origin" | redact; act git -C "$dir" remote add origin "$origin"
+    elif [ "$cur" != "$origin" ]; then
+      echo ". origin kept: $cur (the original uses $origin)" | redact
+    fi
+  fi
+  git -C "$dir" submodule foreach --quiet --recursive 'printf "%s\t%s\t%s\n" "$toplevel" "$sm_path" "$name"' 2>/dev/null |
+  while IFS="$(printf '\t')" read -r top path name; do
+    want=$(git -C "$top" config --file .gitmodules --get "submodule.$name.url" 2>/dev/null || true)
+    rel=${top#"$dir"}; rel=${rel#/}; rel=${rel:+$rel/}$path
+    case $want in
+      '') echo "$rel: no URL in .gitmodules; skipped"; continue ;;
+      ./*|../*) echo "$rel: relative URL $want; skipped (set it by hand)"; continue ;;
+    esac
+    have=$(git -C "$top/$path" config --get remote.origin.url 2>/dev/null || true)
+    if [ -z "$have" ]; then
+      echo "$rel origin -> $want" | redact; act git -C "$top/$path" remote add origin "$want"
+    elif [ "$have" != "$want" ]; then
+      echo "$rel origin kept: $have (.gitmodules: $want)" | redact
+    fi
+  done
+}
+
+cmd=${1:-status}
+[ $# -gt 0 ] && shift
+case $cmd in
+  status) status "$@" ;;
+  remotes) remotes "$@" ;;
+  *) sed -n '2,14p' "$0"; exit 2 ;;
+esac

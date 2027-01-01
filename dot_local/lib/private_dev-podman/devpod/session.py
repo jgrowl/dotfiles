@@ -6,13 +6,14 @@ import signal
 import subprocess
 
 from . import podman
-from .config import GIT, sanitized_env
+from .config import sanitized_env
 from .drives import require_drives
 from .registry import find_git_root
 from .util import DevError, FileLock, clean, info, is_locked, warn
 from .llm import LLMConfig, RelayServer, secrets_pipe
 from .llm import resolve as resolve_llm
 from . import environment
+from .gitcfg import ProjectGit, auto_login as github_auto_login, write_config as write_git_config
 from .projects import ProjectSettings, describe as describe_settings, settings_label
 from .tmux import PaneLabel, label_for
 from .workflow import RW, _code_rel, init_project, require_storage, safe_checkpoint
@@ -94,12 +95,8 @@ def _host_env_extra(cfg):
             extra["DEVPOD_THEME"] = mode
     except OSError:
         pass
-    for key, var in (("user.name", "DEVPOD_GIT_NAME"), ("user.email", "DEVPOD_GIT_EMAIL")):
-        p = subprocess.run([GIT, "config", "--global", "--get", key], env=sanitized_env(),
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
-        val = p.stdout.decode(errors="replace").strip()
-        if p.returncode == 0 and val and "\n" not in val and len(val) < 200:
-            extra[var] = val
+    # The host's Git identity is deliberately not passed on: a project's
+    # identity comes only from host policy (projects.toml git_identity).
     return extra
 
 
@@ -223,6 +220,12 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
             if st["labels"].get("devpod.settings") != label:
                 warn("the memory limit or read-only mounts in projects.toml changed since this container "
                      "started; they apply after `dev stop` and a fresh start (`dev status` shows both)")
+            pg = ProjectGit(settings, rec)
+            write_git_config(cfg, pg)
+            if st["labels"].get("devpod.git") != pg.label:
+                warn("the Git identity / GitHub setup of this container predates the current host policy "
+                     "(GitHub access or the launcher's Git configuration); it applies after `dev stop` and a "
+                     "fresh start")
             return "offline" if running_offline else "proxy"
         if st:
             podman.stop_container(pid)
@@ -248,11 +251,13 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
             warn(f"LLM configuration ignored for this container: {e}")
             aliases = []
         scope_name, data, binds = environment.bind_plan(cfg, rec, settings)
+        pg = ProjectGit(settings, rec)
+        git_dir = write_git_config(cfg, pg)
         podman.run_dev_container(cfg, rec, drives, offline, rec.get("ports", []), _host_env_extra(cfg), aliases,
                                  memory=memory, ro_mounts=ro_mounts, settings_label=label, image=sel.image,
-                                 binds=[b for b, _ in binds],
+                                 binds=[b for b, _ in binds], git_dir=git_dir, git_env=pg.container_env(),
                                  labels={"devpod.env": sel.label, "devpod.profiles": ",".join(sel.profiles),
-                                         "devpod.scope": scope_name})
+                                         "devpod.scope": scope_name, "devpod.git": pg.label})
         problems = environment.verify_binds(pid, binds)
         if problems:
             podman.stop_container(pid, timeout=1)
@@ -339,6 +344,8 @@ def _run_session(cfg, reg, rec, subdir, command, offline, ports, llm, llm_explic
                 warn(f"{clean(subdir)} does not exist in the checkout; opening the project root")
         alias = (rec.get("aliases") or [pid])[0]
         _refresh_theme(cfg, pid)
+        if kind in ("edit", "shell", "claude"):
+            github_auto_login(cfg, rec, ProjectGit(ProjectSettings(cfg), rec))
         fds, relay, extra_env = [], None, {}
         if is_nvim:
             chosen = []
