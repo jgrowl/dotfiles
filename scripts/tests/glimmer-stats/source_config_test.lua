@@ -22,7 +22,10 @@
 -- codecompanion_parser) present in the source tree.
 
 local HOME = os.getenv('HOME') or '/home/jon'
-local REPO = HOME .. '/.local/share/chezmoi'
+-- This checkout (scripts/tests/glimmer-stats/<file> -> the repository root),
+-- so the tests also run from a copy such as a dev-podman sandbox.
+local REPO_ROOT = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h')
+local REPO = REPO_ROOT
 local LAZY = HOME .. '/.local/share/nvim/lazy'
 local LUA_ROOT = REPO .. '/dot_config/nvim/lua'
 

@@ -3,10 +3,13 @@
 -- (or directly with `timeout 60 nvim --headless --clean -l`).
 
 local HOME = os.getenv('HOME') or '/home/jon'
-local LUA_ROOT = HOME .. '/.local/share/chezmoi/dot_config/nvim/lua'
+-- This checkout (scripts/tests/glimmer-stats/<file> -> the repository root),
+-- so the tests also run from a copy such as a dev-podman sandbox.
+local REPO_ROOT = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h')
+local LUA_ROOT = REPO_ROOT .. '/dot_config/nvim/lua'
 
 package.path = LUA_ROOT .. '/?.lua;' .. package.path
-vim.opt.runtimepath:prepend(HOME .. '/.local/share/chezmoi/dot_config/nvim')
+vim.opt.runtimepath:prepend(REPO_ROOT .. '/dot_config/nvim')
 
 local stats = require('config.glimmer_stats')
 

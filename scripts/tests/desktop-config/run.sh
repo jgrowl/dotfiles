@@ -26,7 +26,14 @@ check() { # check LABEL COMMAND...  (pass if the command exits 0)
     if log="$("$@" 2>&1)"; then pass "$label"; else fail "$label" "$(tail -n 8 <<<"$log")"; fi
 }
 
-if ! chezmoi archive --source "$src" --format tar 2>/dev/null | tar -xm -C "$out"; then
+# Without a chezmoi config (for example in a dev-podman sandbox), render with
+# the synthetic machine data instead, into the temporary directory only.
+cz=()
+if [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/chezmoi/chezmoi.toml" ]; then
+    cz=(--config "$src/scripts/tests/sandbox-data.toml" --cache "$out.cache" --persistent-state "$out.state")
+    trap 'rm -rf -- "$out" "$out.cache" "$out.state"' EXIT
+fi
+if ! chezmoi "${cz[@]}" archive --source "$src" --format tar 2>/dev/null | tar -xm -C "$out"; then
     fail "render source tree with chezmoi archive"
     echo "RESULT: $passes passed, $fails failed, $skips skipped"; exit 1
 fi
