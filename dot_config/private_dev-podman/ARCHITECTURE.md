@@ -297,8 +297,9 @@ Implicit execution paths, and how they are treated:
    `git -C ~/.local/share/chezmoi -c core.hooksPath=/dev/null worktree add
    --detach /tmp/review-dotfiles review/dotfiles-<stamp>`, then the suites
    under `/tmp/review-dotfiles/scripts/tests/`.
-7. Rendered changes: `chezmoi --source /tmp/review-dotfiles diff TARGET...`
-   (executes templates; hence after 5).
+7. Rendered changes: `chezmoi --source /tmp/review-dotfiles diff --recursive TARGET...`
+   (executes templates; hence after 5; chezmoi 2.75 shows nothing for a
+   directory target without `--recursive`).
 8. Apply: `git -C ~/.local/share/chezmoi merge --ff-only review/dotfiles-<stamp>`,
    then `chezmoi apply TARGET...` for the reviewed targets. Launcher or
    image changes need `dev image build`/`dev rebuild` afterwards; running

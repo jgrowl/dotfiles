@@ -61,8 +61,9 @@ git -c core.hooksPath=/dev/null log --stat main..$B        # what comes in
 git -c core.hooksPath=/dev/null diff --no-ext-diff --no-textconv main $B
                                                            # read it all (nothing runs)
 git -c core.hooksPath=/dev/null merge --ff-only $B         # adopt (or: git branch -D $B)
-chezmoi diff --no-pager ~/.config/nvim/init.lua            # rendered change, per target
-chezmoi apply ~/.config/nvim/init.lua                      # apply only what you reviewed
+chezmoi diff --no-pager --recursive ~/.config/nvim         # rendered change (--recursive: chezmoi 2.75
+                                                           # prints nothing for a directory without it)
+chezmoi apply ~/.config/nvim                               # apply only what you reviewed
 git branch -d $B
 ```
 
@@ -83,6 +84,7 @@ work the original lacks.
 Launcher, profiles or the Neovim configuration changed and were adopted:
 
 ```sh
+chezmoi diff --no-pager --recursive ~/.local/lib/dev-podman ~/.local/bin/dev ~/.config/dev-podman
 chezmoi apply ~/.local/lib/dev-podman ~/.local/bin/dev ~/.config/dev-podman   # launcher + catalog
 chezmoi apply ~/.config/nvim                                                  # editor config (host)
 dev image build dotfiles          # rebuild what changed (or let the next start do it)
@@ -124,6 +126,14 @@ descriptor there is ignored).
 * A site is refused (proxy 403): `dev net allow DOMAIN` on the host.
 * Plugins reinstall or Mason downloads on first start: expected, through the
   proxy, once per container home.
+* Glimmer's `code_nav` says "Lua auto-attach is restricted to trusted Lua
+  trees": its trust list names the host path
+  `~/.local/share/chezmoi/dot_config/nvim`, and the sandbox checkout lives
+  elsewhere. Expected; `scripts/tests/glimmer-nav-live` fails S2/S3 there
+  for this reason, and passes on the host.
+* The firefox-devtools MCP server is not started in the sandbox (it needs the
+  host browser); `scripts/tests/glimmer-rules` reports that one check
+  ("config still has default MCP servers") there, and passes on the host.
 
 ## Other projects (examples)
 
