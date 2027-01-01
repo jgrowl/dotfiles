@@ -153,6 +153,11 @@ def main():
         "hooks": (b'version = 1\nhooks = { pre = "x" }\n', "not supported"),
         "include": (b'version = 1\ninclude = "../../etc/passwd"\n', "not supported"),
         "unknown nested field": (b'version = 1\n[environment]\nprofiles = []\nextra = 1\n', "unknown field"),
+        "GitHub credential choice": (b'version = 1\ngithub_credential = "work"\n', "host policy"),
+        "GitHub section": (b'version = 1\n[github]\nreference = "op://x/y/z"\n', "host policy"),
+        "Git identity": (b'version = 1\ngit_identity = "other"\n', "host policy"),
+        "token": (b'version = 1\ntoken = "ghp_x"\n', "host policy"),
+        "nested credential field": (b'version = 1\n[environment]\nprofiles = []\ngithub_credential = "x"\n', "host policy"),
         "unknown profile": (b'version = 1\n[environment]\nprofiles = ["gpu"]\n', "unknown profile gpu"),
         "version outside the list": (b'version = 1\n[environment]\nprofiles = ["browsers"]\nversions = { browsers = "1.0.0" }\n', "not supported"),
         "version for an unlisted profile": (b'version = 1\n[environment]\nprofiles = []\nversions = { browsers = "1.66.1" }\n', "not in environment.profiles"),
@@ -366,6 +371,59 @@ def main():
     cfg.protected_root = pr
     ok, msg = raises(reject_root, cfg, pr + "/workspaces/x", contains="protected storage root")
     check("importing a source from inside the protected root is refused", ok, msg)
+    # -- Git identities and GitHub credentials (host policy) ----------------------
+    from devpod import gitcfg
+    pt = os.path.join(paths["cfg"], "projects.toml")
+    base = ('[git.identities.work]\nname = "Work Person"\nemail = "work@example.com"\n\n'
+            '[github.credentials.work]\nreference = "op://Dev/gh-work/token"\nowners = ["work-org", "me/one"]\n'
+            'ssh_aliases = ["github-work"]\nlifetime = "8h"\n\n')
+    write(pt, base + '[projects.unit]\ngit_identity = "work"\ngithub_credential = "work"\n')
+    ps = ProjectSettings(cfg)
+    pg = gitcfg.ProjectGit(ps, rec)
+    text = pg.config_text()
+    check("identity and credential resolved from host policy", pg.identity.email == "work@example.com"
+          and pg.credential.owners == ["work-org", "me/one"] and pg.credential.lifetime == 8 * 3600)
+    check("generated Git config: home files included before the project identity",
+          text.index("path = /home/dev/.config/git/config") < text.index("name = Work Person")
+          and "useConfigOnly = true" in text)
+    check("generated Git config: rewrites for github.com and the alias only",
+          all(f"insteadOf = {u}" in text for u in ("git@github.com:", "ssh://git@github.com/", "git@github-work:",
+                                                   "ssh://git@github-work/")) and "gitlab" not in text)
+    check("generated Git config never contains the reference or a value", "op://" not in text)
+    envs = pg.container_env()
+    check("container environment: command-scope helper reset and helper, no credential value",
+          envs["GIT_CONFIG_KEY_0"] == "credential.helper" and envs["GIT_CONFIG_VALUE_0"] == ""
+          and envs["GIT_CONFIG_VALUE_1"] == gitcfg.HELPER and not any("op://" in v for v in envs.values()))
+    write(pt, base + '[projects.unit]\nmounts = "project"\n')
+    pg0 = gitcfg.ProjectGit(ProjectSettings(cfg), rec)
+    check("no assignment: no identity, no helper, only GIT_CONFIG_GLOBAL", pg0.identity is None and pg0.credential is None
+          and set(pg0.container_env()) == {"GIT_CONFIG_GLOBAL"} and "insteadOf" not in pg0.config_text())
+    check("the devpod.git label distinguishes GitHub access", pg.label != pg0.label)
+    bad_policy = {
+        "undefined identity": ('[projects.unit]\ngit_identity = "nobody"\n', "not defined"),
+        "undefined credential": ('[projects.unit]\ngithub_credential = "nobody"\n', "not defined"),
+        "a token instead of a reference": (base.replace('"op://Dev/gh-work/token"', '"github_pat_abc123"'), "op://"),
+        "a literal token field": (base.replace("lifetime", 'token = "x"\nlifetime'), "allows only"),
+        "another provider": (base.replace("lifetime", 'provider = "env"\nlifetime'), "provider must be"),
+        "no owners": (base.replace('owners = ["work-org", "me/one"]', "owners = []"), "owners must"),
+        "a bad owner": (base.replace('"me/one"', '"me/one/two"'), "ACCOUNT"),
+        "github.com as an alias": (base.replace('["github-work"]', '["github.com"]'), "always rewritten"),
+        "lifetime too long": (base.replace('"8h"', '"30d"'), "lifetime"),
+        "identity with quotes": ('[git.identities.x]\nname = "a\\"b"\nemail = "a@b.cd"\n', "plain text"),
+        "identity with newline": ('[git.identities.x]\nname = "a\\nb"\nemail = "a@b.cd"\n', "plain text"),
+        "bad email": ('[git.identities.x]\nname = "A"\nemail = "a@b"\n', "plain address"),
+        "unknown git key": ('[git]\nsigning = true\n', "allows only identities"),
+    }
+    for name, (text_, needle) in bad_policy.items():
+        write(pt, text_)
+        ok, msg = raises(ProjectSettings, cfg, contains=needle)
+        check(f"host policy rejected: {name}", ok, msg)
+    for url, want in (("git@github-work:o/r.git", "https://github.com/o/r.git"),
+                      ("ssh://git@github.com/o/r", "https://github.com/o/r.git"),
+                      ("https://github.com/o/r.git", "https://github.com/o/r.git"),
+                      ("git@github-other:o/r.git", None), ("git@gitlab.com:o/r.git", None)):
+        got, _ = gitcfg.classify_url(url, pg.credential)
+        check(f"remote URL classification: {url}", got == want, got)
     from devpod.projects import settings_label
     check("default scope keeps the existing settings label", settings_label(None, [], ("drives", True)) == settings_label(None, []))
     os.unlink(os.path.join(paths["cfg"], "projects.toml"))
