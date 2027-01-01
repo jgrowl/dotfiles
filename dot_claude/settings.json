@@ -1,5 +1,11 @@
 {
   "theme": "dark",
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "Cleaning up regenerable build output is allowed without asking: deleting Cargo/Rust build artifacts (whole or superseded `target` directories and their contents such as debug/, release/, test-opt/, debug/build/<crate>/<hash>/ folders and debug/incremental/) under /mnt/data/build/ (for example /mnt/data/build/mnemosyne_rs/target and other *-target folders there), inside a project's own target/ directories under ~/Code/ (including crates/*/target), and running `cargo clean`. This covers build output only: never delete anything under /mnt/data/datasets, /mnt/data/wikidata*, /mnt/data/SteamLibrary, ~/.local/share, ~/.config, source files, git repositories, or any other non-build data."
+    ]
+  },
   "permissions": {
     "deny": [
       "Read(~/.ssh/**)",
