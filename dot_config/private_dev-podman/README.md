@@ -351,6 +351,36 @@ container keeps its previous copy as `~/.config/nvim.prev`).
 Image builds have ordinary network access; the runtime proxy policy is
 separate and unchanged by them.
 
+Running containers keep their image until the next start. Switching a
+project with work in progress: `dev status` (sessions attached, last
+checkpoint), close the sessions, `dev backup` (a fresh checkpoint), then
+`dev stop` and start again. The checkout, its Git metadata, the build
+directory and the home volume are not part of the image and carry over
+unchanged. If the new image misbehaves, roll back (see "Rollback") and the
+same checkout opens with the previous image.
+
+The dotfiles source has a verified version of this procedure,
+`scripts/tests/dev-podman/project-switch.py` (not deployed; run it from the
+source tree):
+
+```sh
+# while a session is still open: records the running container's mounts,
+# limits and isolation settings as the reference for the new container
+scripts/tests/dev-podman/project-switch.py myproj snapshot /tmp/myproj-pre.json
+# close every session (`dev status myproj`: sessions attached: 0), then
+scripts/tests/dev-podman/project-switch.py myproj switch /tmp/myproj-pre.json
+```
+
+`switch` refuses while sessions are attached. It records the project's
+state (HEAD, refs, index, uncommitted, untracked and ignored paths, stash,
+submodules, build directory size, home-volume caches, Claude login
+present), checkpoints, stops, starts on the current image, and fails if any
+of that changed or if the new container's mounts, memory limit, capabilities,
+network or labels differ from the snapshot. It then validates the
+environment inside (login shell, toolchains, lxml, fonts, the three browser
+engines, CodeCompanion, `dev doctor`). Extra per-project checks go in the
+machine-local `~/.config/dev-podman/switch-checks/<alias>.sh`.
+
 ### Login shells
 
 `/etc/profile.d/zz-dev-podman.sh` (`image/dev-podman/profile.sh`) is POSIX
