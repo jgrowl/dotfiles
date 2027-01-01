@@ -305,10 +305,13 @@ if [[ "$OSTYPE" == "linux-gnu" ]]; then # Linux specific
     #eval "$(pyenv init --path)"
     # `pyenv init -` also sets up PATH in pyenv 2.x, so `init --path` is not needed.
     export PATH="$HOME/.pyenv/bin:$PATH"
-    eval "$(pyenv init - zsh)"
-    # pyenv-virtualenv adds a hook that runs pyenv on every prompt; only load
-    # it once a virtualenv exists.
-    () { (( $# )) && eval "$(pyenv virtualenv-init -)" } $HOME/.pyenv/versions/*/envs/*(N[1])
+    # Absent in dev-podman containers, which share this file.
+    if (( $+commands[pyenv] )); then
+        eval "$(pyenv init - zsh)"
+        # pyenv-virtualenv adds a hook that runs pyenv on every prompt; only load
+        # it once a virtualenv exists.
+        () { (( $# )) && eval "$(pyenv virtualenv-init -)" } $HOME/.pyenv/versions/*/envs/*(N[1])
+    fi
 
 
 elif [[ "$OSTYPE" == "darwin"* ]]; then
@@ -348,7 +351,7 @@ bindkey -M viins '\es' sesh-sessions
 # end sesh config
 
 # zoxide 
-eval "$(zoxide init zsh)"
+(( $+commands[zoxide] )) && eval "$(zoxide init zsh)"
 
 
 # Deno (installed by its own script)

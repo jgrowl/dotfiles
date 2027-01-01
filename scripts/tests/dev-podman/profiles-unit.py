@@ -438,6 +438,40 @@ def main():
     check("default scope keeps the existing settings label", settings_label(None, [], ("drives", True)) == settings_label(None, []))
     os.unlink(os.path.join(paths["cfg"], "projects.toml"))
 
+    # -- shell configuration copy -----------------------------------------------------
+    fh = os.path.join(T, "shell-home")
+    z = os.path.join(fh, ".config", "zsh")
+    for rel, text in [(".zshenv", "export ZDOTDIR=x\n"), (".config/zsh/.zshrc", "rc\n"),
+                      (".config/zsh/.zimrc", "zmodule git\n"), (".config/zsh/.zsh_history", "secret\n"),
+                      (".config/zsh/.zsh_history_bak", "secret\n"), (".config/zsh/notes.txt", "private\n"),
+                      (".config/zsh/.zcompdump", "dump\n"), (".config/zsh/.zcompcache/x", "cache\n"),
+                      (".config/zsh/completions/_tool", "#compdef tool\n"),
+                      (".config/zsh/.zim/init.zsh", "source ${HOME}/.config/zsh/.zim/modules/git/init.zsh\n"),
+                      (".config/zsh/.zim/init.zsh.old", "old\n"), (".config/zsh/.zim/.latest_version", "1\n"),
+                      (".config/zsh/.zim/modules/git/init.zsh", "g\n"),
+                      (".config/zsh/.zim/modules/zsh-history-substring-search/zsh-history-substring-search.zsh", "s\n"),
+                      (".config/zsh/custom/.python_history", "secret\n"), (".config/zsh/.zim/modules/git/.git/HEAD", "h\n"),
+                      (".config/zsh/.zim/modules/git/init.zsh.zwc", "c\n")]:
+        write(os.path.join(fh, rel), text)
+    os.symlink("/etc/passwd", os.path.join(z, ".zprofile"))
+    home_saved, cfg.home_dir = cfg.home_dir, fh
+    try:
+        out = os.path.join(T, "shell-copy")
+        d1 = images.copy_shell_config(cfg, out)
+        got = sorted(os.path.relpath(os.path.join(dp, f), out) for dp, _, fs in os.walk(out) for f in fs)
+        want = sorted([".dev-podman-stamp", ".zshenv", ".config/zsh/.zshrc", ".config/zsh/.zimrc",
+                       ".config/zsh/completions/_tool", ".config/zsh/.zim/init.zsh",
+                       ".config/zsh/.zim/modules/git/init.zsh",
+                       ".config/zsh/.zim/modules/zsh-history-substring-search/zsh-history-substring-search.zsh"])
+        check("shell copy: startup files, completions and built Zim modules only", got == want, got)
+        write(os.path.join(z, ".zsh_history"), "more secret\n")
+        write(os.path.join(z, ".zcompcache", "y"), "more cache\n")
+        check("shell copy: history and caches do not change the digest", images.shell_digest(cfg) == d1)
+        write(os.path.join(z, ".zshrc"), "rc changed\n")
+        check("shell copy: a startup file change changes the digest", images.shell_digest(cfg) != d1)
+    finally:
+        cfg.home_dir = home_saved
+
     # -- image identities ----------------------------------------------------------
     P = lambda names, **kw: images.Plan(cfg, real, real.resolve(names)[0], **kw)  # noqa: E731
     a = P(["rust", "editor"], nvim="n1", shell="s1")

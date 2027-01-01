@@ -24,7 +24,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl git less procps psmisc file xz-utils unzip zip gzip bzip2 zstd \
       ripgrep fd-find jq tree bash-completion locales tzdata man-db \
-      python3 python3-venv zsh fzf \
+      python3 python3-venv zsh fzf zoxide \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd \
  && sed -i 's/^# *en_GB.UTF-8/en_GB.UTF-8/; s/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen \
  && rm -rf /var/lib/apt/lists/*

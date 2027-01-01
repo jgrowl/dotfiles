@@ -23,7 +23,8 @@ fi
 
 # The host's zsh and prompt configuration (~/.zshenv, ~/.config/zsh,
 # ~/.config/starship.toml) is copied over the volume's files whenever the
-# image's copy changes. History and the Zim module cache live next to it in
+# image's copy changes. The copy includes the host's built Zim modules, so no
+# download is needed; history and completion caches live next to it in
 # ~/.config/zsh and are left alone.
 sh_src=/opt/dev-podman/shell-config/.dev-podman-stamp
 sh_dst="$cfg/zsh/.dev-podman-stamp"

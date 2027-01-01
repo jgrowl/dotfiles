@@ -99,11 +99,16 @@ def nvim_digest(cfg):
 # Shell configuration copy (zsh and prompt; every environment gets it)
 # ---------------------------------------------------------------------------
 
-# Paths relative to $HOME. The zsh directory is filtered: history and the Zim
-# module cache are per-machine state and regenerate in the container.
+# Paths relative to $HOME. In the zsh directory ($ZDOTDIR) only the startup
+# files named below are copied, never other top-level files (history and its
+# backups, completion dumps); its subdirectories (completions, themes, the
+# built Zim modules) are copied without per-machine state, so the container
+# needs no download to start a shell. Zim's generated init.zsh uses ${HOME}.
 SHELL_FILES = (".zshenv", ".config/starship.toml")
-SHELL_DIRS = (".config/zsh",)
-_SHELL_STATE = re.compile(r"^(\.zim|\.zsh_history|\.zcompdump.*|.*\.zwc|\.zsh_sessions)$")
+ZSH_DIR = ".config/zsh"
+ZSH_STARTUP = (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".zimrc")
+_SHELL_STATE = re.compile(r"^(\..*hist.*|.*_history.*|\.zcompdump.*|\.zcompcache|.*\.zwc|.*\.old|\.zsh_sessions|\.latest_version)$",
+                          re.IGNORECASE)
 
 
 def _shell_ignore(_dir, names):
@@ -112,17 +117,22 @@ def _shell_ignore(_dir, names):
 
 def copy_shell_config(cfg, dst):
     """Copy the host's deployed zsh configuration into dst (laid out as $HOME).
-    Only regular files and symlinks inside these paths; a missing file is skipped."""
+    Only regular files, and symlinks inside subdirectories; a missing file is skipped."""
     os.makedirs(dst)
-    for rel in SHELL_FILES:
+    files = list(SHELL_FILES) + [os.path.join(ZSH_DIR, n) for n in ZSH_STARTUP]
+    zdir = os.path.join(cfg.home_dir, ZSH_DIR)
+    dirs = [] if os.path.islink(zdir) or not os.path.isdir(zdir) else sorted(
+        os.path.join(ZSH_DIR, n) for n in os.listdir(zdir)
+        if not _shell_ignore(zdir, [n]) and os.path.isdir(os.path.join(zdir, n))
+        and not os.path.islink(os.path.join(zdir, n)))
+    for rel in files:
         src = os.path.join(cfg.home_dir, rel)
         if os.path.isfile(src) and not os.path.islink(src):
             os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
-            shutil.copy(src, os.path.join(dst, rel))
-    for rel in SHELL_DIRS:
-        src = os.path.join(cfg.home_dir, rel)
-        if os.path.isdir(src):
-            shutil.copytree(src, os.path.join(dst, rel), symlinks=True, ignore=_shell_ignore)
+            shutil.copy2(src, os.path.join(dst, rel))
+    for rel in dirs:
+        shutil.copytree(os.path.join(cfg.home_dir, rel), os.path.join(dst, rel), symlinks=True,
+                        ignore=_shell_ignore)
     digest = tree_digest(dst)
     atomic_write(os.path.join(dst, ".dev-podman-stamp"), digest + "\n", 0o644)
     return digest
