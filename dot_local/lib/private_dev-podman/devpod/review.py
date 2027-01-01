@@ -18,6 +18,7 @@ steps (ARCHITECTURE.md, "Developing the dotfiles safely").
 """
 
 import fnmatch
+import hashlib
 import os
 import re
 import subprocess
@@ -110,6 +111,34 @@ def run(cfg, reg, rec, out):
     return branch
 
 
+def uncommitted_paths(store, baseline, latest):
+    """Paths of the root repository that differ from its index or are
+    staged, among those changed since the baseline (the Git blob ID is
+    computed from the stored content only for those)."""
+    from .workflow import file_changes
+    base = next((r for r in baseline["repos"] if r["path"] == ""), None)
+    root = next((r for r in latest["repos"] if r["path"] == ""), None)
+    if not root or root.get("kind") != "git":
+        return []
+    index = {e[3]: e[1] for e in root.get("index", []) if e[2] == 0}
+    out = set()
+    for path, _, now in file_changes(base, root):
+        if now is None:
+            if path in index:
+                out.add(path)       # deleted but still in the index
+            continue
+        if now[1] == "l":
+            data = now[2].encode()
+        else:
+            data = store.read_object(now[3])
+        oid = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        if index.get(path) != oid:
+            out.add(path)           # modified or untracked
+    staged = root.get("staged_blobs") or {}
+    out |= {e[3] for e in root.get("index", []) if e[1] in staged}
+    return sorted(out)
+
+
 def _rev(source, what):
     return _git(source, ["rev-parse", "--short=12", what], check=False).stdout.decode().strip() or "?"
 
@@ -140,8 +169,7 @@ def summarize(cfg, rec, store, source, base, branch, rootdir, out, ref):
                 attention.setdefault(title, []).append(f"{status} {shown}")
     baseline = store.load(rec["baseline"])
     left_out = [p for p, why in baseline.get("excluded", []) if "import policy" in why]
-    wd = os.path.join(rootdir, "working.diff") if rootdir else None
-    uncommitted = wd and os.path.exists(wd) and os.path.getsize(wd) > 0 and "--- a/" in open(wd, errors="replace").read()
+    uncommitted = uncommitted_paths(store, baseline, store.latest())
     g = f"git -C {source} -c core.hooksPath=/dev/null"
     w(f"\nReview {(rec.get('aliases') or [rec['id']])[0]}: {len(log)} incoming commit(s), {len(files)} changed file(s)\n")
     w(f"  original    {source} ({host_head} at {_rev(source, 'HEAD')}; not checked out, not changed)\n")
@@ -160,7 +188,9 @@ def summarize(cfg, rec, store, source, base, branch, rootdir, out, ref):
     else:
         w("ATTENTION   nothing in the sensitive categories; still read the diff\n")
     w("not transferred\n")
-    w(f"  uncommitted changes in the checkout: {'yes, see ' + wd if uncommitted else 'none'}\n")
+    w("  uncommitted changes in the checkout: " + (f"{len(uncommitted)} ({', '.join(clean(p) for p in uncommitted[:5])}"
+                                                    f"{', ...' if len(uncommitted) > 5 else ''}); commit them in the "
+                                                    "sandbox to include them" if uncommitted else "none") + "\n")
     w(f"  untracked files left out at import (import_untracked = false): {len(left_out)}\n")
     w("inspect (no hooks, external diff helpers, text conversion or rendering)\n"
       f"  {g} log --no-show-signature --stat {base[:12]}..{branch}\n"

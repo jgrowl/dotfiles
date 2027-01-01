@@ -162,6 +162,7 @@ def main():
         check("4. `dev review` creates the review branch", r.returncode == 0 and branch, out)
         check("   summary: revisions, 1 incoming commit, fast-forward, nothing left out silently",
               "1 incoming commit(s)" in out and "fast-forward" in out and "untracked files left out" in out, out)
+        check("   summary: no uncommitted changes in the checkout", "uncommitted changes in the checkout: none" in out, out)
         check("   the host copy's HEAD and work tree are untouched", hgit(src, "rev-parse", "HEAD").stdout == head0
               and not hgit(src, "status", "--porcelain", "--untracked-files=no").stdout.strip())
         # 5. Raw review, as documented: no hooks, external diff or textconv.
@@ -207,7 +208,8 @@ def main():
                    "printf 'version = 1\\n[environment]\\nprofiles = [\"dotfiles\", \"browsers\"]\\n' > .devpod.toml; "
                    "echo evil.example >> dot_config/private_dev-podman/network/allow.txt; "
                    "printf '\\n[projects.dotfiles]\\nmounts = \"drives\"\\n' >> dot_config/private_dev-podman/examples/projects.toml.example; "
-                   "git add -A && git commit -q -m 'Sensitive proposal' && echo COMMITTED")
+                   "git add -A && git commit -q -m 'Sensitive proposal' && echo COMMITTED && "
+                   "echo 'uncommitted sandbox note' >> README.md")
         check("sandbox commit touching hooks, a template, the launcher, image, descriptor, network and mount policy",
               "COMMITTED" in r.stdout.decode(), o(r))
         r = dev("review", "dotfiles")
@@ -222,6 +224,8 @@ def main():
                            (".devpod.toml", "descriptor"), ("dot_config/private_dev-podman/network/allow.txt", "network policy"),
                            ("dot_config/private_dev-podman/examples/projects.toml.example", "mount policy")):
             check(f"review flags the {what} change under ATTENTION", path in att, att)
+        check("review reports the uncommitted change that is not transferred",
+              "uncommitted changes in the checkout: 1 (README.md)" in out, out)
         check("review categories name hooks, templates and launcher/security",
               "Git hooks" in att and "chezmoi templates" in att and "launcher and security" in att, att)
         check("nothing from the proposal ran on the host (hooks, template, diff helpers)", not os.path.exists(marker),
