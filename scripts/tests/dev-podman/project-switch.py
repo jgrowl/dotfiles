@@ -10,7 +10,9 @@
 
 For a switch to a profile environment, set DEVPOD_SWITCH_EXPECT_IMAGE to the
 tag `dev image PROJECT` names (default: the legacy localhost/devpod:latest);
-the devpod.env/profiles/scope labels are then reported, not compared.
+the devpod.env/profiles/scope/git labels are then reported, not compared.
+The launcher's read-only Git configuration mount (/run/devpod/git) is
+reported separately and must be read-only when present.
 
 For a switch that intentionally narrows the mounts to `mounts = "project"`,
 set DEVPOD_SWITCH_EXPECT_SCOPE=project and DEVPOD_SWITCH_EXPECT_DATA to the
@@ -210,9 +212,14 @@ def container_config(pid):
     for k, v in (json.loads(img.stdout or b"null") or {}).items() if img.returncode == 0 else ():
         if lab.get(k) == v:
             del lab[k]
+    # The launcher's read-only Git configuration (identity, GitHub policy;
+    # devpod/gitcfg.py) is reported separately: containers started by
+    # earlier launchers lack it.
+    gitcfg = [m for m in c["Mounts"] if m["Destination"] == "/run/devpod/git"]
     return {"image": c["Image"][:12],
             "mounts": sorted(f"{m['Type']}:{m.get('Name') or m['Source']}->{m['Destination']}:{'rw' if m['RW'] else 'ro'}"
-                             for m in c["Mounts"]),
+                             for m in c["Mounts"] if m["Destination"] != "/run/devpod/git"),
+            "git_config_mount": ("rw" if gitcfg[0]["RW"] else "ro") if gitcfg else None,
             "memory": hc.get("Memory"), "memory_swap": hc.get("MemorySwap"), "pids_limit": hc.get("PidsLimit"),
             "cap_add": sorted(hc.get("CapAdd") or []), "cap_drop": sorted(hc.get("CapDrop") or []),
             "security_opt": sorted(hc.get("SecurityOpt") or []), "readonly_rootfs": hc.get("ReadonlyRootfs"),
@@ -312,7 +319,7 @@ def validate(alias, ws):
     return ok
 
 
-ENV_LABELS = ("devpod.env", "devpod.profiles", "devpod.scope")
+ENV_LABELS = ("devpod.env", "devpod.profiles", "devpod.scope", "devpod.git")
 
 
 def image_id():
@@ -372,6 +379,11 @@ def main():
         want = expected_scope(before)
         for k in sorted(cfg_before):
             if k in ("image", "environment"):
+                continue
+            if k == "git_config_mount":
+                print(f"  launcher Git configuration mount: {cfg_before.get(k)} -> {cfg_after.get(k)}")
+                if cfg_after.get(k) not in (None, "ro"):
+                    bad.append("the launcher Git configuration is not mounted read-only")
                 continue
             a, b = cfg_before[k], cfg_after.get(k)
             if want is not None and k == "mounts":
