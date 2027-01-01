@@ -2,6 +2,20 @@
 # Third-party apt sources, added only when a selected package needs them.
 # Sets debian_unstable_sources_changed when any source was added.
 
+# The source steps below run before the main package install, so a fresh
+# machine needs their tools first.
+- name: Install the tools that add third-party sources
+  ansible.builtin.apt:
+    name: >-
+      {{ (['extrepo'] if 'librewolf' in apt_packages_selected else [])
+         + (['gpg'] if ('1password' in apt_packages_selected
+                        or '1password-cli' in apt_packages_selected) else []) }}
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
 - name: Enable the LibreWolf repository with extrepo
   ansible.builtin.command:
     cmd: extrepo enable librewolf
