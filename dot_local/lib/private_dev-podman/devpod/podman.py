@@ -268,13 +268,17 @@ def container_state(pid):
 
 
 def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_aliases=(), memory=None,
-                      ro_mounts=(), settings_label="", image=None, binds=None, labels=None):
+                      ro_mounts=(), settings_label="", image=None, binds=None, labels=None, git_dir=None,
+                      git_env=None):
     """memory: limit in bytes (swap is not added on top) or None.
     ro_mounts: validated [(host path, target below /mnt/ro)] (devpod.projects).
     image: the project's image (default: the legacy container.image).
     binds: host directories mounted read/write at the same path (default:
     both drives whole); checked by the caller (environment.bind_plan).
-    labels: extra devpod.* labels."""
+    labels: extra devpod.* labels.
+    git_dir: the launcher's per-project Git configuration directory, mounted
+    read-only at /run/devpod/git; git_env: its (non-secret) environment
+    (devpod.gitcfg)."""
     pid = rec["id"]
     c = cfg.policy["container"]
     n = cfg.policy["network"]
@@ -298,6 +302,9 @@ def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_alia
     for src, dst in ro_mounts:
         argv += ["--mount", f"type=bind,source={src},destination={dst},ro=true,bind-propagation=rprivate,"
                             "bind-nonrecursive=true,nosuid,nodev,noexec"]
+    if git_dir:
+        from .gitcfg import mount_args
+        argv += mount_args(git_dir)
     for k, v in sorted((labels or {}).items()):
         argv += ["--label", f"{k}={v}"]
     for path in (binds if binds is not None else [d.path for d in drives]):
@@ -316,6 +323,7 @@ def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_alia
     if os.environ.get("COLORTERM"):
         env["COLORTERM"] = os.environ["COLORTERM"]
     env.update(env_extra)
+    env.update(git_env or {})
     if offline:
         argv += ["--network=none"]
     else:

@@ -40,17 +40,18 @@ esac
 [ -e "$HOME/.claude/settings.json" ] || cp /opt/dev-podman/claude/settings.json "$HOME/.claude/settings.json"
 [ -e "$HOME/.claude/CLAUDE.md" ] || cp /opt/dev-podman/claude/CLAUDE.md "$HOME/.claude/CLAUDE.md"
 
-# Git identity for commits made in the container (seeded once from the
-# launcher's environment; no credentials are involved).
+# The home's own Git defaults (seeded once; the user's to change). The
+# identity is not set here: it comes from host policy, in the launcher's
+# read-only /run/devpod/git/config, which is Git's global configuration and
+# includes this file first (devpod/gitcfg.py). Homes seeded by older
+# launchers may still name the host identity here; the project identity
+# overrides it.
 gitcfg="$cfg/git/config"
 if [ ! -e "$gitcfg" ]; then
   mkdir -p "$cfg/git"
   {
     printf '[init]\n\tdefaultBranch = main\n'
     printf '[safe]\n\tdirectory = *\n'
-    if [ -n "${DEVPOD_GIT_NAME:-}" ] && [ -n "${DEVPOD_GIT_EMAIL:-}" ]; then
-      printf '[user]\n\tname = %s\n\temail = %s\n' "$DEVPOD_GIT_NAME" "$DEVPOD_GIT_EMAIL"
-    fi
   } > "$gitcfg"
 fi
 

@@ -3,6 +3,22 @@
 # aliases or ids. Everything here is trusted host policy; a project's own
 # .devpod.toml can never set any of it.
 
+# Git identities projects commit with (git_identity below). Without one, a
+# project's container refuses commits instead of guessing.
+[git.identities.personal]
+name = "Your Name"
+email = "you@example.com"
+
+# GitHub credentials: a 1Password reference to a fine-grained token, never
+# the token (README.md, "Git identity and GitHub"). Loaded into the running
+# container's memory by `dev github login` (or at an interactive start).
+[github.credentials.personal-dotfiles]
+reference = "op://Private/github-dotfiles-devpod/token"   # vault/item/field (no spaces)
+owners = ["your-account/dotfiles"]   # offered only for these (ACCOUNT or ACCOUNT/REPO)
+ssh_aliases = []                     # host SSH aliases to rewrite, e.g. ["github-work"]
+lifetime = "12h"                     # 5m .. 7d; gone earlier when the container stops
+auto_login = true                    # load when an interactive session starts
+
 # The chezmoi source, developed in a sandbox (ARCHITECTURE.md, "Developing
 # the dotfiles safely"). Register first:
 #   dev --yes init --root ~/.local/share/chezmoi --alias dotfiles
@@ -11,6 +27,8 @@ profiles = ["dotfiles"]        # host-side selection (no descriptor needed)
 mounts = "project"             # only its checkout and build dir; no /mnt/data
 storage = "protected"          # checkout off the drives: whole-drive containers cannot reach it
 import_untracked = false       # leave untracked notes in the original
+git_identity = "personal"
+github_credential = "personal-dotfiles"
 review_sensitive = [           # flagged first by `dev review`
   "dot_local/bin/**", "dot_local/lib/**", "dot_config/private_dev-podman/**",
   "dot_claude/**", "dot_config/nvim/**", "dot_zshrc", "dot_zshenv", "dot_bashrc",
