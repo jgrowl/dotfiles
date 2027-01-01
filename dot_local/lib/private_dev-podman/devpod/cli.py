@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -207,6 +208,20 @@ def network_tests(cfg, r):
     r.add("PASS" if rc != 0 else "FAIL", "direct name resolution unavailable", f"curl exit {rc}")
 
 
+def subid_checks(r, files=("/etc/subuid", "/etc/subgid")):
+    """Subordinate ID entries for the calling user. The name comes from the
+    passwd entry, as newuidmap does: the launcher runs with a sanitized
+    environment in which $USER may be unset or wrong."""
+    pw = pwd.getpwuid(os.getuid())
+    for f in files:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                ok = any(line.split(":")[0] in (pw.pw_name, str(pw.pw_uid)) for line in fh)
+        except OSError:
+            ok = False
+        r.add("PASS" if ok else "FAIL", f"{f} entry for this user")
+
+
 def cmd_doctor(cfg, reg, rec, network=True):
     r = Report()
     p = podman.podman(["info", "--format", "{{.Host.Security.Rootless}} {{.Host.NetworkBackend}} {{.Store.GraphRoot}}"], check=False)
@@ -214,13 +229,7 @@ def cmd_doctor(cfg, reg, rec, network=True):
     r.add("PASS" if parts[:1] == ["true"] else "FAIL", "rootless Podman", " ".join(parts))
     if len(parts) >= 2:
         r.add("PASS" if parts[1] == "netavark" else "WARN", "network backend", parts[1])
-    user = os.environ.get("USER") or ""
-    for f in ("/etc/subuid", "/etc/subgid"):
-        try:
-            ok = any(line.split(":")[0] in (user, str(os.getuid())) for line in open(f))
-        except OSError:
-            ok = False
-        r.add("PASS" if ok else "FAIL", f"{f} entry for this user")
+    subid_checks(r)
     try:
         expected = load_expected(cfg)
         statuses = verify_all(cfg, expected)
