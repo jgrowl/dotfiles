@@ -1,0 +1,11 @@
+# Profile node: the official Node.js build (checksum pinned) in /opt/node.
+ARG DEVPOD_PARENT
+FROM ${DEVPOD_PARENT}
+
+ARG NODE_VERSION=24.24.0
+ARG NODE_SHA256=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+
+RUN set -eu; \
+    curl -fsSLo /tmp/node.txz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  /tmp/node.txz" | sha256sum -c -; \
+    mkdir -p /opt/node; tar -C /opt/node --strip-components=1 -xJf /tmp/node.txz; rm /tmp/node.txz

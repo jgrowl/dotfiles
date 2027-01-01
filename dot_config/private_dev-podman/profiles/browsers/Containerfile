@@ -1,0 +1,24 @@
+# Profile browsers: Playwright's browsers baked into /opt/ms-playwright.
+# The browser dependencies bring a setuid D-Bus helper (useless here:
+# no-new-privileges, no capabilities) and create an empty /run/user, which
+# would be copied into the container's /run tmpfs; both are removed.
+ARG DEVPOD_PARENT
+FROM ${DEVPOD_PARENT}
+
+ARG PLAYWRIGHT_VERSIONS="1.66.1"
+ARG PLAYWRIGHT_BROWSERS="chromium firefox webkit"
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN set -eu; \
+    mkdir -p /opt/ms-playwright; \
+    for v in ${PLAYWRIGHT_VERSIONS}; do \
+      npx --yes "playwright@$v" install --with-deps ${PLAYWRIGHT_BROWSERS}; \
+    done; \
+    rm -rf /root/.npm /var/lib/apt/lists/* /opt/ms-playwright/.links; \
+    chmod -R a+rX,go-w /opt/ms-playwright; \
+    chmod u-s,g-s /usr/lib/dbus-1.0/dbus-daemon-launch-helper 2>/dev/null || true; \
+    rmdir /run/user 2>/dev/null || true
+# Firefox's sandbox can create a user namespace in a rootless container but
+# not chroot inside it, so its content processes crash. This makes it use
+# its seccomp-only sandbox instead (the content sandbox stays on).
+ENV MOZ_ASSUME_USER_NS=0

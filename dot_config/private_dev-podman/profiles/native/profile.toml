@@ -1,0 +1,17 @@
+description = "C/C++ toolchain and common development libraries for native builds (cc, CMake, clang/lld, gdb, OpenSSL, SQLite, compression, fontconfig/FreeType headers)"
+requires = ["base"]
+components = [
+  "build-essential (gcc, g++, make), pkg-config, cmake",
+  "clang, lld, gdb",
+  "libssl-dev, libsqlite3-dev + sqlite3, zlib1g-dev, liblzma-dev, libbz2-dev, libzstd-dev",
+  "libfontconfig-dev, libfreetype-dev (SVG/PDF tooling)",
+]
+
+[versions]
+gcc = "gcc --version | head -1"
+clang = "clang --version | head -1"
+cmake = "cmake --version | head -1"
+
+[[checks]]
+name = "C compiler, CMake and pkg-config find OpenSSL"
+run = "printf 'int main(void){return 0;}' | cc -x c - -o /tmp/devpod-cc-check && /tmp/devpod-cc-check && cmake --version >/dev/null && pkg-config --exists openssl; rc=$?; rm -f /tmp/devpod-cc-check; exit $rc"

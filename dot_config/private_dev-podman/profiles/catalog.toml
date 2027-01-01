@@ -1,0 +1,37 @@
+# dev-podman profile catalog (trusted; read only by the host launcher).
+#
+# A profile is a directory next to this file with profile.toml and a
+# Containerfile fragment. An environment is built as a chain of profile
+# layers in `order`, then the launcher's overlay (image/overlay.Containerfile).
+# `order` must list every profile after the profiles it requires. Big,
+# stable layers come first and the editor, whose agent CLIs change most
+# often, last: changing a profile rebuilds only that layer and the ones after
+# it, in the environments that contain it. See ARCHITECTURE.md.
+
+schema = 1
+
+# Parent of the base profile and of the builders (pinned by digest).
+debian_image = "docker.io/library/debian:trixie-slim@sha256:110eb7328fd5fe79e6ffe98b9049db1d444f645f6978f5b3575aefdf998d4dea"
+
+# Podman architectures the fragments support (their downloads are x86_64).
+architectures = ["amd64"]
+
+order = [
+  "base",
+  "node",
+  "native",
+  "rust",
+  "wasm",
+  "web",
+  "fonts",
+  "browsers",
+  "python-xml",
+  "dotfiles",
+  "editor",
+]
+
+# Builder images: build-only stages shared by several profiles
+# (builders/<name>/Containerfile). A fragment uses one as
+# ${DEVPOD_BUILDER_<NAME>} after listing it in its profile.toml `builders`.
+[builders.rust]
+description = "Pinned Rust toolchain for compiling tools; the rust profile ships the same toolchain"

@@ -1,0 +1,14 @@
+description = "Rust/WASM web front ends: Trunk (with Node and npm from the node profile for project packages such as UnoCSS)"
+requires = ["node", "wasm"]
+builders = ["rust"]
+components = [
+  "trunk (cargo-built in the rust builder)",
+  "project npm packages (UnoCSS, ...) stay in the project's package.json and lockfile",
+]
+
+[versions]
+trunk = "trunk --version"
+
+[[checks]]
+name = "trunk runs"
+run = "trunk --version >/dev/null"

@@ -31,11 +31,57 @@ def _mountable(path):
     return path
 
 
-def _code_rel(cfg, path):
-    root = "/mnt/code"
+def storage_root(rec):
+    """The directory holding the project's checkout and build dir: /mnt/code,
+    or the protected root recorded at init (storage = "protected")."""
+    return rec.get("storage_root") or "/mnt/code"
+
+
+def _code_rel(cfg, path, root="/mnt/code"):
     if not path.startswith(root + "/"):
         raise DevError(f"{path} is not on {root}")
     return path[len(root) + 1:]
+
+
+def require_storage(cfg, rec):
+    """Verify the project's storage root before the helper mounts it."""
+    root = storage_root(rec)
+    if root == "/mnt/code":
+        return root
+    if root != cfg.protected_root:
+        raise DevError(f"{rec['id']} is stored under {root}, which is not the policy's storage.protected_root "
+                       f"({cfg.protected_root}); refusing to use it")
+    problems = cfg.check_protected_root({s.dev for s in require_drives(cfg)})
+    if problems:
+        raise DevError("protected storage: " + "; ".join(problems))
+    return root
+
+
+def import_opts(cfg, rec):
+    """Options for inventories of the original (import and reinit): host policy
+    import_untracked = false leaves untracked files out."""
+    from .projects import ProjectSettings
+    _, entry = ProjectSettings(cfg).entry(rec)
+    return {"skip_untracked": True} if entry.get("import_untracked") is False else {}
+
+
+def check_import_policy(cfg, manifest, opts):
+    """Refuse an inventory that contains files the policy excluded (for
+    example from a helper image that predates the option)."""
+    if not opts.get("skip_untracked"):
+        return
+    keep = set(cfg.policy["storage"]["keep_ignored_names"])
+    bad = []
+    for r in manifest["repos"]:
+        if r["kind"] != "git":
+            continue
+        tracked = {e[3] for e in r["index"]}
+        for e in r["files"]:
+            if e[0] not in tracked and os.path.basename(e[0]) not in keep:
+                bad.append(f"{r['path']}/{e[0]}" if r["path"] else e[0])
+    if bad:
+        raise DevError("the import contains untracked files although import_untracked = false "
+                       f"({', '.join(clean(b) for b in bad[:5])}); the helper image may be outdated. Nothing was created.")
 
 
 def export_opts(cfg, **kw):
@@ -173,18 +219,30 @@ def init_project(cfg, reg, root, plain=False, alias=None, yes=False, force=False
         if other["id"] != pid and (source.startswith(o + "/") or o.startswith(source + "/")):
             raise DevError(f"{source} overlaps the registered project {other['id']} ({o}); "
                            f"use `dev {(other.get('aliases') or [other['id']])[0]}` instead")
-    drives = require_drives(cfg)
+    require_drives(cfg)
+    from .projects import ProjectSettings
+    probe_rec = {"id": pid, "aliases": [alias] if alias else []}
+    protected = ProjectSettings(cfg).storage(probe_rec) == "protected"
     with reg.project_lock(pid):
         existing = reg.get(pid)
         if existing and existing.get("state") == "ready":
             return existing
         with reg.lock():
-            workspace = existing["workspace"] if existing else reg.workspace_for(source, pid)
+            if existing:
+                workspace, build_dir, sroot = existing["workspace"], existing["build_dir"], storage_root(existing)
+            elif protected:
+                sroot = cfg.protected_root
+                workspace = reg.workspace_for(source, pid, under=f"{sroot}/workspaces")
+                build_dir = f"{sroot}/build/{pid}"
+            else:
+                sroot, workspace, build_dir = "/mnt/code", reg.workspace_for(source, pid), f"{cfg.build_root}/{pid}"
             rec = existing or {
                 "id": pid, "aliases": [], "source": source, "kind": "plain" if plain else "git",
-                "workspace": workspace, "build_dir": f"{cfg.build_root}/{pid}",
+                "workspace": workspace, "build_dir": build_dir,
                 "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "state": "initializing", "ports": [],
             }
+            if sroot != "/mnt/code":
+                rec["storage_root"] = sroot
             if alias:
                 other = reg.by_alias(alias)
                 if other and other["id"] != pid:
@@ -192,9 +250,10 @@ def init_project(cfg, reg, root, plain=False, alias=None, yes=False, force=False
                 if alias not in rec["aliases"]:
                     rec["aliases"].append(alias)
             reg.save(rec)
-        ws_rel = _code_rel(cfg, workspace)
-        code_mount = [("/mnt/code", "/mnt/code", RW)]
-        probe = podman.helper_json(cfg, code_mount, ["probe", "--root", "/mnt/code", "--path", ws_rel])
+        root = require_storage(cfg, rec)
+        ws_rel = _code_rel(cfg, workspace, root)
+        code_mount = [(root, root, RW)]
+        probe = podman.helper_json(cfg, code_mount, ["probe", "--root", root, "--path", ws_rel])
         if probe.get("exists"):
             raise DevError(
                 f"{workspace} already exists ({clean(probe.get('type'))}"
@@ -205,8 +264,12 @@ def init_project(cfg, reg, root, plain=False, alias=None, yes=False, force=False
         store.ensure()
         check_backup_space(cfg)
         info(f"inventory of {source} (isolated helper, no network) ...")
+        iopts = import_opts(cfg, rec)
+        if iopts:
+            podman.helper_image(cfg, current=True)  # the import policy needs this launcher's helper
         res = run_export(cfg, store, [(source, "/src", RO)], ["--src", "/src"],
-                         export_opts(cfg, inventory=True, full_bundles=True, plain=plain))
+                         export_opts(cfg, inventory=True, full_bundles=True, plain=plain, **iopts))
+        check_import_policy(cfg, res["manifest"], iopts)
         baseline = store.build_manifest(res["manifest"], res, "baseline", "original")
         print(f"\nSource {clean(source)}", file=sys.stderr)
         print_inventory(baseline)
@@ -242,19 +305,20 @@ def seed_checkout(cfg, store, rec, baseline, ws_rel, marker, staging=None, on_ve
 
     staging: optional '.devpod-staging-<hex>' name chosen by the caller;
     on_verified: called just before publication (reinit journals it)."""
-    code_mount = [("/mnt/code", "/mnt/code", RW)]
+    root = storage_root(rec)
+    code_mount = [(root, root, RW)]
     backup_mount = (store.root, "/backup", "ro,bind,private,nosuid,nodev,noexec")
-    opts = {"build_dir": rec["build_dir"], "root_path": "/mnt/code", "marker": marker, "publish": False}
+    opts = {"build_dir": rec["build_dir"], "root_path": root, "marker": marker, "publish": False}
     if staging:
         opts["staging"] = staging
     mat = podman.helper_json(
         cfg, [*code_mount, backup_mount],
-        ["materialize", "--checkpoint", baseline["name"], "--root", "/mnt/code", "--dest", ws_rel], opts)
+        ["materialize", "--checkpoint", baseline["name"], "--root", root, "--dest", ws_rel], opts)
     staging_rel = os.path.join(os.path.dirname(ws_rel), mat["staging"])
     info(f"seeded {mat['repos']} repositories, {mat['files']} files, {mat['links']} links; verifying ...")
     for w in mat.get("warnings", []):
         warn(clean(w))
-    vres = run_export(cfg, store, [("/mnt/code", "/mnt/code", RO)], ["--src", "/mnt/code", "--rel", staging_rel],
+    vres = run_export(cfg, store, [(root, root, RO)], ["--src", root, "--rel", staging_rel],
                       export_opts(cfg, prereq=_prereq(baseline), plain=rec.get("kind") == "plain"))
     seeded = store.build_manifest(vres["manifest"], vres, "initial", "workspace", baseline)
     diffs = compare(baseline, seeded)
@@ -265,7 +329,7 @@ def seed_checkout(cfg, store, rec, baseline, ws_rel, marker, staging=None, on_ve
         raise DevError("initialization aborted")
     if on_verified:
         on_verified()
-    podman.helper_json(cfg, code_mount, ["publish", "--root", "/mnt/code", "--staging", staging_rel, "--dest", ws_rel])
+    podman.helper_json(cfg, code_mount, ["publish", "--root", root, "--staging", staging_rel, "--dest", ws_rel])
     return store.publish(seeded)
 
 
@@ -303,8 +367,9 @@ def checkpoint(cfg, reg, rec, kind, patches=False, quiet=False, force=False):
         opts = export_opts(cfg, prev=prev, prereq=_prereq(baseline), patches=patches,
                            patch_base={r["path"]: r["head"].get("oid") for r in baseline["repos"] if r["kind"] == "git"},
                            plain=rec.get("kind") == "plain")
-        ws_rel = _code_rel(cfg, rec["workspace"])
-        res = run_export(cfg, store, [("/mnt/code", "/mnt/code", RO)], ["--src", "/mnt/code", "--rel", ws_rel], opts)
+        root = require_storage(cfg, rec)
+        ws_rel = _code_rel(cfg, rec["workspace"], root)
+        res = run_export(cfg, store, [(root, root, RO)], ["--src", root, "--rel", ws_rel], opts)
         m = store.build_manifest(res["manifest"], res, kind, "workspace", baseline)
         if latest and not force and normalized(m) == normalized(latest):
             rec["last_checkpoint"] = latest["name"]
@@ -521,23 +586,25 @@ def restore(cfg, reg, rec, cp_ref, dest):
     if os.path.realpath(parent) != parent or not os.path.isdir(parent):
         raise DevError(f"{parent} must be an existing directory reached without symlinks")
     backup_mount = (store.root, "/backup", "ro,bind,private,nosuid,nodev,noexec")
-    opts = {"build_dir": rec["build_dir"], "root_path": "/mnt/code", "publish": True}
-    if dest.startswith("/mnt/code/"):
+    proot = storage_root(rec)
+    opts = {"build_dir": rec["build_dir"], "root_path": proot, "publish": True}
+    if dest.startswith(proot + "/"):
+        root = require_storage(cfg, rec)
         require_drives(cfg)
-        root, rel = "/mnt/code", _code_rel(cfg, dest)
-        mounts = [("/mnt/code", "/mnt/code", RW), backup_mount]
-        verify_mounts, verify_args = [("/mnt/code", "/mnt/code", RO)], ["--src", "/mnt/code", "--rel", rel]
+        rel = _code_rel(cfg, dest, root)
+        mounts = [(root, root, RW), backup_mount]
+        verify_mounts, verify_args = [(root, root, RO)], ["--src", root, "--rel", rel]
     else:
-        for d in cfg.drive_paths:
-            if dest.startswith(d + "/"):
-                raise DevError(f"restore onto {d} is supported only below /mnt/code")
+        for d in [*cfg.drive_paths, cfg.protected_root]:
+            if dest == d or dest.startswith(d + "/"):
+                raise DevError(f"restore into {d} is supported only below the project's own storage ({proot})")
         os.mkdir(dest, 0o700)
         root, rel = "/work", "tree"
         mounts = [(dest, "/work", RW), backup_mount]
         verify_mounts, verify_args = [(os.path.join(dest, "tree"), "/src", RO)], ["--src", "/src"]
         opts["root_path"] = "/work"
     res = podman.helper_json(cfg, mounts, ["materialize", "--checkpoint", name, "--root", root, "--dest", rel], opts)
-    final = dest if root == "/mnt/code" else os.path.join(dest, "tree")
+    final = dest if root == proot else os.path.join(dest, "tree")
     info(f"restored {res['repos']} repositories, {res['files']} files from {name} into {final}; verifying ...")
     vres = run_export(cfg, store, verify_mounts, verify_args, export_opts(cfg, prereq=_prereq(manifest)))
     restored = store.build_manifest(vres["manifest"], vres, "verify", "workspace", store.load(rec["baseline"]))
@@ -554,10 +621,11 @@ def verify_checkpoint(cfg, reg, rec, cp_ref):
     require_drives(cfg)
     stamp = time.strftime("%Y%m%dT%H%M%S")
     dest = f"{rec['build_dir']}/restore-test-{stamp}"
-    code_mount = [("/mnt/code", "/mnt/code", RW)]
-    podman.helper_json(cfg, code_mount, ["mkdirs", "--root", "/mnt/code", "--path", _code_rel(cfg, rec["build_dir"])])
+    root = require_storage(cfg, rec)
+    code_mount = [(root, root, RW)]
+    podman.helper_json(cfg, code_mount, ["mkdirs", "--root", root, "--path", _code_rel(cfg, rec["build_dir"], root)])
     final = restore(cfg, reg, rec, cp_ref, dest)
-    podman.helper_json(cfg, code_mount, ["remove", "--root", "/mnt/code", "--path", _code_rel(cfg, final)])
+    podman.helper_json(cfg, code_mount, ["remove", "--root", root, "--path", _code_rel(cfg, final, root)])
     return True
 
 

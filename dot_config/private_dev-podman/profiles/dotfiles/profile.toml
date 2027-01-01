@@ -1,0 +1,23 @@
+description = "Developing a chezmoi dotfiles repository: chezmoi (same release as the host), ShellCheck, zsh for syntax checks, luacheck, yamllint"
+requires = ["base"]
+components = [
+  "chezmoi 2.75.0 (upstream release; Debian 13 has no package), checksum pinned",
+  "shellcheck, zsh (zsh -n), lua-check (luacheck), yamllint (and python3-yaml)",
+  "JSON and TOML: jq and Python's json/tomllib from base",
+  "render only into temporary directories: templates can run commands (see ARCHITECTURE.md, dotfiles)",
+]
+
+[versions]
+chezmoi = "chezmoi --version"
+shellcheck = "shellcheck --version | sed -n 2p"
+zsh = "zsh --version"
+luacheck = "luacheck --version | head -1"
+yamllint = "yamllint --version"
+
+[[checks]]
+name = "chezmoi renders a template into a temporary directory"
+run = "set -e; d=$(mktemp -d); mkdir -p $d/src $d/dst; printf '{{ \"ok\" }}' > $d/src/dot_t.tmpl; chezmoi --source $d/src --destination $d/dst --config $d/c.toml --cache $d/cache --persistent-state $d/state.boltdb apply --no-tty >/dev/null; grep -qx ok $d/dst/.t; rm -rf $d"
+
+[[checks]]
+name = "shellcheck, zsh, luacheck and YAML tools run"
+run = "printf '#!/bin/sh\\necho ok\\n' | shellcheck - && zsh -n -c 'true' && luacheck --version >/dev/null && printf 'a: 1\\n' | yamllint - && python3 -I -c 'import yaml'"

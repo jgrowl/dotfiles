@@ -1,0 +1,10 @@
+# Profile native: C/C++ toolchain and development libraries.
+ARG DEVPOD_PARENT
+FROM ${DEVPOD_PARENT}
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential pkg-config cmake clang lld gdb \
+      libssl-dev libsqlite3-dev sqlite3 zlib1g-dev liblzma-dev libbz2-dev libzstd-dev \
+      libfontconfig-dev libfreetype-dev \
+ && rm -rf /var/lib/apt/lists/*

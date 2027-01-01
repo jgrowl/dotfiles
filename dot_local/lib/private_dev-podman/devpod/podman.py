@@ -195,8 +195,19 @@ def stop_proxy(cfg):
 # Isolated helper
 # ---------------------------------------------------------------------------
 
+def helper_image(cfg, current=False):
+    """Image for helper containers (images.helper_image; resolved once per run).
+    current=True: the base environment of this launcher, built if needed,
+    never the legacy fallback (see images.helper_image)."""
+    img = getattr(cfg, "_helper_image", None)
+    if img is None or (current and img == cfg.policy["container"]["image"]):
+        from .images import helper_image as resolve_helper
+        img = cfg._helper_image = resolve_helper(cfg, current=current)
+    return img
+
+
 def helper_argv(cfg, mounts, args, network_none=True, name_hint="helper"):
-    image = cfg.policy["container"]["image"]
+    image = helper_image(cfg)
     argv = [
         PODMAN, "run", "--rm", "-i", "--log-driver=none", "--network=none",
         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
@@ -211,8 +222,8 @@ def helper_argv(cfg, mounts, args, network_none=True, name_hint="helper"):
 
 
 def helper_popen(cfg, mounts, args, name_hint="helper"):
-    if not exists("image", cfg.policy["container"]["image"]):
-        raise DevError("development image missing; run `dev rebuild`")
+    if not exists("image", helper_image(cfg)):
+        raise DevError("helper image missing; run `dev image build --profiles base` or `dev rebuild`")
     return subprocess.Popen(helper_argv(cfg, mounts, args, name_hint=name_hint), env=sanitized_env(),
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -257,9 +268,13 @@ def container_state(pid):
 
 
 def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_aliases=(), memory=None,
-                      ro_mounts=(), settings_label=""):
+                      ro_mounts=(), settings_label="", image=None, binds=None, labels=None):
     """memory: limit in bytes (swap is not added on top) or None.
-    ro_mounts: validated [(host path, target below /mnt/ro)] (devpod.projects)."""
+    ro_mounts: validated [(host path, target below /mnt/ro)] (devpod.projects).
+    image: the project's image (default: the legacy container.image).
+    binds: host directories mounted read/write at the same path (default:
+    both drives whole); checked by the caller (environment.bind_plan).
+    labels: extra devpod.* labels."""
     pid = rec["id"]
     c = cfg.policy["container"]
     n = cfg.policy["network"]
@@ -283,8 +298,10 @@ def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_alia
     for src, dst in ro_mounts:
         argv += ["--mount", f"type=bind,source={src},destination={dst},ro=true,bind-propagation=rprivate,"
                             "bind-nonrecursive=true,nosuid,nodev,noexec"]
-    for d in drives:
-        argv += ["-v", f"{d.path}:{d.path}:rw,bind,private,nosuid,nodev"]
+    for k, v in sorted((labels or {}).items()):
+        argv += ["--label", f"{k}={v}"]
+    for path in (binds if binds is not None else [d.path for d in drives]):
+        argv += ["-v", f"{path}:{path}:rw,bind,private,nosuid,nodev"]
     env = {
         "HOME": "/home/dev", "USER": "dev", "LANG": "en_GB.UTF-8",
         "TERM": os.environ.get("TERM", "xterm-256color"),
@@ -315,7 +332,7 @@ def run_dev_container(cfg, rec, drives, offline, ports, env_extra, loopback_alia
         argv += ["-p", f"127.0.0.1:{int(port)}:{int(port)}"]
     for k, v in sorted(env.items()):
         argv += ["--env", f"{k}={v}"]
-    argv += [c["image"]]
+    argv += [image or c["image"]]
     podman(argv)
 
 

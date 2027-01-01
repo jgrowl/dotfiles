@@ -88,8 +88,9 @@ class Registry:
 
     # -- mapping ---------------------------------------------------------------
 
-    def workspace_for(self, source, pid):
-        """Stable, collision-checked workspace path for a canonical source path."""
+    def workspace_for(self, source, pid, under=None):
+        """Stable, collision-checked workspace path for a canonical source path
+        (below `under`: default policy storage.workspace_root)."""
         rel = None
         for root in self.cfg.source_roots:
             if source.startswith(root + "/"):
@@ -97,7 +98,7 @@ class Registry:
                 break
         if rel is None:
             rel = f"_other/{pid}"
-        primary = f"{self.cfg.workspace_root}/{rel}"
+        primary = f"{under or self.cfg.workspace_root}/{rel}"
         taken = {r.get("workspace"): r["id"] for r in self.all()}
         for candidate in (primary, f"{primary}-{pid[-8:]}"):
             owner = taken.get(candidate)
@@ -172,3 +173,7 @@ def reject_root(cfg, root):
     for p in (cfg.config_dir, cfg.state_dir):
         if root == p or root.startswith(p + "/") or p.startswith(root + "/"):
             raise DevError(f"refusing to import {root}: it overlaps the launcher's own files")
+    p = cfg.protected_root
+    if root == p or root.startswith(p + "/") or p.startswith(root + "/"):
+        raise DevError(f"refusing to import {root}: it overlaps the protected storage root {p}, which "
+                       "containers can modify. Imports must come from trusted host storage.")

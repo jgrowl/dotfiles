@@ -1,0 +1,10 @@
+# Profile rust: the toolchain from the rust builder, unchanged.
+ARG DEVPOD_PARENT
+ARG DEVPOD_BUILDER_RUST
+
+FROM ${DEVPOD_BUILDER_RUST} AS toolchain
+
+FROM ${DEVPOD_PARENT}
+COPY --from=toolchain /opt/rustup /opt/rustup
+COPY --from=toolchain /opt/cargo/bin /opt/cargo/bin
+ENV RUSTUP_HOME=/opt/rustup

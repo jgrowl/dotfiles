@@ -9,27 +9,38 @@ project handoff and contains no host conversation history.
 * The project checkout is an independent copy under `/mnt/code/workspaces/`.
   It is the user's daily source of truth. The original checkout in the host
   home directory is not visible and is never updated automatically.
-* `/mnt/code` and `/mnt/data` are the host's two data drives, mounted
-  read/write at the same paths. Every project using this environment can read,
-  change and delete files on both drives. Be careful with destructive
+* Mounts depend on the project (see `~/.claude/dev-podman-project.md`):
+  either the host's two data drives `/mnt/code` and `/mnt/data` whole,
+  read/write (every such project can read, change and delete files on both),
+  or only this checkout and its build directory. Be careful with destructive
   commands there, and never assume a file on them is disposable.
 * Build outputs belong under `$DEVPOD_BUILD_DIR` (on `/mnt/code/build/`).
   A `target` symlink in the checkout may already point there.
-* Tools: Neovim, Git, Rust (rustup toolchain in `/opt/rustup`, read-only),
-  rust-analyzer, clippy, rustfmt, wasm32 target, trunk, just, watchexec,
-  tree-sitter, Node/npm, ripgrep, fd, Python 3.
-  `/opt/dev-podman/versions.txt` lists versions.
-* `wasm-bindgen` runs the version the nearest `Cargo.lock` requires;
+* Tools depend on the project's tooling profiles:
+  `/opt/dev-podman/environment.json` lists them (absent in the legacy full
+  image) and `/opt/dev-podman/versions.txt` lists versions. Every image has
+  Git, Python 3, ripgrep, fd, jq, just and watchexec; the items below apply
+  only when their profile is present. A missing tool means a missing
+  profile: say so, and suggest adding it to the checkout's `.devpod.toml`
+  (the user approves it on the host); never try to install it another way.
+* Rust (`rust`): rustup toolchain in `/opt/rustup` (read-only), cargo,
+  rust-analyzer, clippy, rustfmt.
+* `wasm-bindgen` (`wasm`) runs the version the nearest `Cargo.lock` requires;
   `devpod-wasm-bindgen list` shows what is installed, and
   `devpod-wasm-bindgen install VERSION` builds a missing one into `$HOME`.
-* wasi-sdk in `/opt/wasi-sdk` (`$WASI_SDK_PATH`, `$WASI_SYSROOT`).
-* Playwright's Chromium, Firefox and WebKit in `$PLAYWRIGHT_BROWSERS_PATH`
+* wasi-sdk (`wasm`) in `/opt/wasi-sdk` (`$WASI_SDK_PATH`, `$WASI_SYSROOT`).
+* Playwright's (`browsers`) Chromium, Firefox and WebKit in `$PLAYWRIGHT_BROWSERS_PATH`
   (`/opt/ms-playwright`, read-only); `npx playwright install` cannot run
   here. A project needing another Playwright version needs an image rebuild.
-* Fonts: the image's only (Noto core and extra weights, Liberation, DejaVu, Noto
-  Color Emoji); host fonts are not visible. Python modules for the system
-  `python3` come from Debian packages (lxml is installed); `pip install
-  --user` is not picked up by `python3 -I`.
+* Fonts: the image's only; host fonts are not visible. `fonts` adds Noto
+  core and extra weights with DejaVu as the monospace default. Python modules
+  for the system `python3` come from Debian packages (`python-xml`: lxml);
+  `pip install --user` is not picked up by `python3 -I`.
+* Dotfiles work (`dotfiles`): chezmoi, shellcheck, luacheck. Render chezmoi
+  sources only into temporary directories (`--destination`, `--config`,
+  `--cache`, `--persistent-state` under `mktemp -d`), never into `$HOME`.
+  Test a changed Neovim configuration with `devpod-nvim-test DIR` (temporary
+  state, no credentials), not by copying it over `~/.config/nvim`.
 * The container has a memory limit (`cat /sys/fs/cgroup/memory.max`); a
   process that exceeds it is killed. `systemd-run` is not available.
 * `$HOME` (`/home/dev`) is a persistent per-project volume: Claude login,

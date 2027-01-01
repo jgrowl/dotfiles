@@ -1,0 +1,30 @@
+description = "Neovim with the host's configuration (copied at build), CodeCompanion's agents (Claude Code, claude-agent-acp, Gemini CLI), tree-sitter CLI and what plugins build with (cc, make)"
+# Node: Claude Code, the ACP agent and Gemini CLI are npm packages. A C
+# compiler and make: nvim-treesitter (main) compiles parsers with the
+# tree-sitter CLI, telescope-fzf-native builds with make. Mason installs
+# language servers (lua_ls, clangd, rust-analyzer) and stylua into the home
+# volume at first start, through the proxy.
+requires = ["node"]
+builders = ["rust"]
+components = [
+  "Neovim (official release, checksum pinned)",
+  "the host's ~/.config/nvim, copied at image build (launcher overlay)",
+  "Claude Code, claude-agent-acp, Gemini CLI (npm, pinned; auto-update off)",
+  "tree-sitter CLI (cargo-built in the rust builder), gcc, make, libc6-dev",
+  "lazygit",
+]
+
+[versions]
+nvim = "nvim --version | head -1"
+claude_code = "claude --version 2>/dev/null | head -1"
+claude_agent_acp = "npm ls -g --depth=0 @agentclientprotocol/claude-agent-acp 2>/dev/null | grep -o '@[0-9][0-9.]*$' | tr -d @"
+gemini_cli = "npm ls -g --depth=0 @google/gemini-cli 2>/dev/null | grep -o '@[0-9][0-9.]*$' | tr -d @"
+tree_sitter = "tree-sitter --version"
+
+[[checks]]
+name = "nvim, claude, claude-agent-acp, tree-sitter, cc, make available"
+run = "for t in nvim claude claude-agent-acp gemini tree-sitter cc make lazygit; do command -v $t >/dev/null || { echo missing $t; exit 1; }; done"
+
+[[checks]]
+name = "Neovim starts headless"
+run = "nvim --clean --headless +qa"

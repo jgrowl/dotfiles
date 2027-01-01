@@ -1,0 +1,21 @@
+description = "Playwright browser builds (Chromium, Firefox, WebKit) and their system libraries, read-only in /opt/ms-playwright"
+requires = ["node"]
+components = [
+  "browsers of each listed Playwright version in /opt/ms-playwright (PLAYWRIGHT_BROWSERS_PATH), revision-named so versions coexist",
+  "system libraries from Playwright's own table for Debian 13 (install --with-deps), including its font packages",
+  "MOZ_ASSUME_USER_NS=0 (Firefox keeps its seccomp sandbox without the user-namespace layer in a rootless container)",
+  "the project's @playwright/test stays in its own package.json and lockfile",
+]
+
+# Space-separated Playwright versions; the project's lockfile must use one.
+[variant]
+arg = "PLAYWRIGHT_VERSIONS"
+default = "1.66.1"
+allowed = ["1.66.1"]
+
+[versions]
+playwright = "ls /opt/ms-playwright | grep -v '^\\.' | tr '\\n' ' '"
+
+[[checks]]
+name = "Chromium, Firefox and WebKit have all their libraries"
+run = "set -e; n=0; for b in $PLAYWRIGHT_BROWSERS_PATH/chromium-*/chrome-linux*/chrome $PLAYWRIGHT_BROWSERS_PATH/firefox-*/firefox/firefox $PLAYWRIGHT_BROWSERS_PATH/webkit-*/minibrowser-gtk/MiniBrowser; do test -x $b; n=$((n+1)); ! ldd $b | grep -q 'not found'; done; test $n -ge 3"

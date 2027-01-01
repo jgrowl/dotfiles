@@ -1,0 +1,11 @@
+description = "Node.js and npm (official x64 build, pinned); needed by the editor's agent CLIs and by web and browser tooling"
+requires = ["base"]
+components = ["Node.js and npm in /opt/node"]
+
+[versions]
+node = "node --version"
+npm = "npm --version"
+
+[[checks]]
+name = "node and npm run"
+run = "node -e 'process.exit(0)' && npm --version >/dev/null"

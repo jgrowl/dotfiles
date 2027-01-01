@@ -1,0 +1,46 @@
+# Profile wasm: wasm32 target, wasi-sdk and wasm-bindgen CLIs.
+ARG DEVPOD_PARENT
+ARG DEVPOD_BUILDER_RUST
+
+# The CLI must equal the wasm-bindgen crate in a project's Cargo.lock, and
+# workspaces differ, so nothing is chosen globally: devpod-wasm-bindgen runs
+# the version the nearest Cargo.lock requires. Others can be built into the
+# home volume at runtime (`devpod-wasm-bindgen install`); add common ones here.
+FROM ${DEVPOD_BUILDER_RUST} AS build
+ARG WASM_BINDGEN_VERSIONS="0.2.129 0.2.130 0.2.131"
+RUN set -eu; for v in ${WASM_BINDGEN_VERSIONS}; do \
+      cargo install --locked --root "/opt/wasm-bindgen/$v" wasm-bindgen-cli --version "$v"; \
+      rm -f "/opt/wasm-bindgen/$v/.crates.toml" "/opt/wasm-bindgen/$v/.crates2.json"; \
+    done
+
+FROM ${DEVPOD_PARENT}
+# wasi-sdk: clang/wasm-ld and a WASI sysroot for C code compiled to wasm
+# (for example swisseph-sys). SHA-256 of the release archive, checked
+# against GitHub's asset digest and an independent download.
+ARG WASI_SDK_VERSION=32.0
+ARG WASI_SDK_TAG=wasi-sdk-32
+ARG WASI_SDK_SHA256=55fc523ebfbc98f69d1034fcfcb83d1ff5610cd9ab7eceef6cd097a30ba4ef93
+
+RUN set -eu; \
+    for tc in $(rustup toolchain list | cut -d' ' -f1); do \
+      rustup target add --toolchain "$tc" wasm32-unknown-unknown; \
+    done
+
+RUN set -eu; \
+    curl -fsSLo /tmp/wasi-sdk.tgz \
+      "https://github.com/WebAssembly/wasi-sdk/releases/download/${WASI_SDK_TAG}/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux.tar.gz"; \
+    echo "${WASI_SDK_SHA256}  /tmp/wasi-sdk.tgz" | sha256sum -c -; \
+    tar -C /opt --no-same-owner -xzf /tmp/wasi-sdk.tgz; rm /tmp/wasi-sdk.tgz; \
+    test -x "/opt/wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux/bin/clang"; \
+    ln -s "wasi-sdk-${WASI_SDK_VERSION}-x86_64-linux" /opt/wasi-sdk
+
+COPY --from=build /opt/wasm-bindgen /opt/wasm-bindgen
+
+# The dispatcher itself is part of the launcher overlay (/opt/dev-podman/bin).
+RUN set -eu; mkdir -p /opt/tools/bin; \
+    for t in wasm-bindgen wasm-bindgen-test-runner wasm2es6js devpod-wasm-bindgen; do \
+      ln -s /opt/dev-podman/bin/devpod-wasm-bindgen "/opt/tools/bin/$t"; \
+    done
+
+ENV WASI_SDK_PATH=/opt/wasi-sdk \
+    WASI_SYSROOT=/opt/wasi-sdk/share/wasi-sysroot

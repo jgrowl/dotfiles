@@ -1,0 +1,20 @@
+description = "Fonts for reproducible rendering like a Debian desktop: Noto core families with all weights (incl. SemiBold 600), DejaVu kept as the monospace default"
+requires = ["base"]
+components = [
+  "fontconfig",
+  "fonts-noto-core (Regular and Bold of the core Noto families)",
+  "fonts-noto-extra (Thin..Black, condensed widths; CSS weights 500/600 need it)",
+  "fonts-dejavu-core, fonts-dejavu-mono (listed explicitly: Noto alone would satisfy fontconfig's font dependency and DejaVu would disappear)",
+]
+
+[versions]
+fonts_noto_core = "dpkg-query -W -f '${Version}' fonts-noto-core"
+fonts_noto_extra = "dpkg-query -W -f '${Version}' fonts-noto-extra"
+
+[[checks]]
+name = "generic families resolve like a Debian desktop"
+run = "fc-match sans-serif | grep -q NotoSans- && fc-match monospace | grep -q DejaVuSansMono"
+
+[[checks]]
+name = "Noto Sans SemiBold (weight 600) installed"
+run = "fc-list ':family=Noto Sans:style=SemiBold' | grep -q ."

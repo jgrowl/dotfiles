@@ -1,0 +1,7 @@
+# Profile python-xml.
+ARG DEVPOD_PARENT
+FROM ${DEVPOD_PARENT}
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3-lxml \
+ && rm -rf /var/lib/apt/lists/*

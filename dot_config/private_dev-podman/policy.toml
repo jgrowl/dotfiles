@@ -27,6 +27,10 @@ max_untracked_file_mib = 50
 max_export_gib = 64
 # Minimum free space required on the backup filesystem.
 min_backup_free_gib = 20
+# Checkouts and build dirs of projects with storage = "protected"
+# (projects.toml): host storage that no container mounts whole, so
+# projects with both drives mounted cannot reach them.
+protected_root = "~/.local/share/dev-podman/protected"
 
 [container]
 image = "localhost/devpod:latest"
@@ -40,6 +44,21 @@ pids_limit = 8192
 memory = "auto"
 # Stop the project's container when its last attached session exits.
 stop_when_idle = true
+
+[environment]
+# Profile environments (profiles/catalog.toml; see ARCHITECTURE.md). A project
+# without a descriptor, a host profile selection or an approved environment
+# keeps using container.image above (the legacy full image).
+# Profiles added to every project unless its projects.toml entry sets
+# `implicit` (launcher preferences, not project requirements).
+implicit = ["editor"]
+# Ceiling for every project: profiles that may be used at all ([] = all).
+permitted = []
+# Image repositories: <repository>-env, -layer, -builder, -build (temporary).
+repository = "localhost/devpod"
+# Build a missing environment image when a session starts (builds use only
+# the trusted catalog; they have ordinary network access, like `dev rebuild`).
+auto_build = true
 
 [network]
 # "proxy": internal network plus allowlisting egress proxy.

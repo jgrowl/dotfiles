@@ -1,0 +1,26 @@
+description = "WebAssembly: Rust wasm32-unknown-unknown target, wasi-sdk (clang/wasm-ld and a WASI sysroot for C code) and wasm-bindgen CLIs selected per Cargo.lock"
+requires = ["rust"]
+builders = ["rust"]
+components = [
+  "wasm32-unknown-unknown target for every installed toolchain",
+  "wasi-sdk in /opt/wasi-sdk (WASI_SDK_PATH, WASI_SYSROOT)",
+  "wasm-bindgen-cli versions side by side in /opt/wasm-bindgen/<version>",
+  "wasm-bindgen, wasm-bindgen-test-runner, wasm2es6js: dispatcher choosing the version the nearest Cargo.lock requires (devpod-wasm-bindgen)",
+]
+
+[versions]
+rust_targets = "rustup target list --installed | tr '\\n' ' '"
+wasm_bindgen = "ls /opt/wasm-bindgen | tr '\\n' ' '"
+wasi_sdk = "echo \"$(head -1 /opt/wasi-sdk/VERSION) ($(/opt/wasi-sdk/bin/clang --version | head -1))\""
+
+[[checks]]
+name = "wasm32 target installed"
+run = "rustup target list --installed | grep -qx wasm32-unknown-unknown"
+
+[[checks]]
+name = "wasi-sdk clang compiles C to wasm32-wasi"
+run = "set -e; d=$(mktemp -d); printf 'int main(void){return 0;}' > $d/t.c; $WASI_SDK_PATH/bin/clang --sysroot=$WASI_SYSROOT -o $d/t.wasm $d/t.c; test -s $d/t.wasm; rm -rf $d"
+
+[[checks]]
+name = "wasm-bindgen dispatcher lists installed versions"
+run = "devpod-wasm-bindgen list >/dev/null"

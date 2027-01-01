@@ -23,7 +23,8 @@ from .workflow import export_review, init_project, original_diff, render_diff, r
     verify_checkpoint, checkpoint
 
 COMMANDS = {"edit", "claude", "shell", "run", "status", "diff", "export", "backup", "restore", "doctor", "rebuild",
-            "stop", "init", "reinit", "alias", "list", "net", "setup-drives", "help"}
+            "stop", "init", "reinit", "alias", "list", "net", "setup-drives", "help", "profiles", "requirements",
+            "image", "images", "review"}
 USAGE = """\
 usage: dev [--offline] [--port N] [--llm[=P,..]|--no-llm] [PROJECT]
                                                  open Neovim in the project's container;
@@ -41,6 +42,14 @@ usage: dev [--offline] [--port N] [--llm[=P,..]|--no-llm] [PROJECT]
                                                  --full also resets the container home)
        dev alias NAME [PROJECT] | dev net list|allow DOMAIN|reload|log|test
        dev setup-drives [--force]
+       dev review [PROJECT]                      import proposed commits into a new review branch
+                                                 of the original (no checkout, hooks disabled)
+
+Environments (profiles, descriptors, approvals, images):
+       dev profiles [show NAME | check [NAME...] [--image IMG]]
+       dev requirements [approve|reset] [PROJECT] | dev requirements --file PATH
+       dev image [build] [PROJECT | --profiles A,B [--no-implicit]] [--no-cache] [-v]
+       dev images [--usage] | dev images prune [--dry-run] [--yes]
 
 PROJECT is a registered alias or id; without it, the project containing the
 current directory (first use creates its independent checkout).
@@ -126,11 +135,26 @@ def cmd_status(cfg, reg, rec):
     try:
         from .projects import describe, settings_label
         limit, src, mounts = describe(cfg, rec)
-        stale = st and st["running"] and st["labels"].get("devpod.settings") != settings_label(limit, mounts)
+        from .projects import ProjectSettings
+        ps = ProjectSettings(cfg)
+        want = settings_label(limit, mounts, (*ps.mount_scope(rec), *ps.data_paths(rec)))
+        stale = st and st["running"] and st["labels"].get("devpod.settings") != want
         print(f"memory      {human_bytes(limit) if limit else 'no limit'} ({src})"
               + ("  [running container differs: applies after `dev stop`]" if stale else ""))
         for s_, t_ in mounts:
             print(f"read-only   {t_} <- {s_}")
+        scope, data = ps.mount_scope(rec)
+        rw = ["/mnt/code", "/mnt/data"] if scope == "drives" else \
+            [rec["workspace"], rec["build_dir"], *(["/mnt/data"] if data else []), *ps.data_paths(rec)]
+        print(f"mounts      {scope}: " + ", ".join(rw) + " (read/write)")
+        print(f"storage     {'protected (' + rec['storage_root'] + ')' if rec.get('storage_root') else 'drive (/mnt/code)'}")
+        try:
+            from .environment import requirements_for
+            _, _, req = requirements_for(cfg, rec, settings=ps)
+            print(f"environment {req.summary()}" + ("  [changes pending approval: `dev requirements`]"
+                                                    if req.needs_approval else ""))
+        except DevError as e:
+            print(f"environment error: {e}")
     except DevError as e:
         print(f"memory      configuration error: {e}")
     print(f"baseline    {rec.get('baseline')}")
@@ -181,7 +205,7 @@ def _curl_test(cfg, args, timeout=40):
             f"devpod-proxy:{n['proxy_ip']}", "--dns", "127.0.0.1", "--cap-drop=ALL",
             "--security-opt=no-new-privileges", "--read-only", "--userns=keep-id:uid=1000,gid=1000",
             "--user", "1000:1000", "--passwd=false", "--http-proxy=false", "--entrypoint", "/usr/bin/curl",
-            cfg.policy["container"]["image"], "-sS", "-o", "/dev/null", "-w", "%{http_code} %{http_connect}",
+            podman.helper_image(cfg), "-sS", "-o", "/dev/null", "-w", "%{http_code} %{http_connect}",
             "--max-time", "20", *args]
     p = podman.podman(argv, check=False, timeout=timeout)
     return p.returncode, (p.stdout or b"").decode(errors="replace").strip(), (p.stderr or b"").decode(errors="replace").strip()
@@ -193,8 +217,11 @@ def network_tests(cfg, r):
     r.add("PASS" if rc == 0 and out.startswith("200") else "FAIL", "allowed HTTPS via proxy (index.crates.io)", out or err[-200:])
     rc, out, err = _curl_test(cfg, ["-x", proxy, "-I", "https://api.anthropic.com/"])
     r.add("PASS" if rc == 0 and out[:1] in "234" else "FAIL", "Claude API reachable via proxy (api.anthropic.com)", out or err[-200:])
-    rc, out, err = _curl_test(cfg, ["-x", proxy, "-I", "https://ssd.jpl.nasa.gov/"])
-    r.add("PASS" if rc == 0 and out[:1] in "234" else "WARN", "dataset origin via proxy (ssd.jpl.nasa.gov)", out or err[-200:])
+    local = _first_local_origin(cfg)
+    if local:
+        rc, out, err = _curl_test(cfg, ["-x", proxy, "-I", f"https://{local}/"])
+        r.add("PASS" if rc == 0 and out[:1] in "234" else "WARN", f"machine-approved origin via proxy ({local})",
+              out or err[-200:])
     rc, out, err = _curl_test(cfg, ["-x", proxy, "https://example.com/"])
     r.add("PASS" if "403" in (out + err) else "FAIL", "unlisted domain refused by proxy (example.com)", out or err[-200:])
     for target, label in (("https://169.254.169.254/", "metadata address refused"),
@@ -206,6 +233,19 @@ def network_tests(cfg, r):
     r.add("PASS" if rc != 0 else "FAIL", "direct connection without proxy blocked", f"curl exit {rc}")
     rc, out, err = _curl_test(cfg, ["--noproxy", "*", "http://example.com/"])
     r.add("PASS" if rc != 0 else "FAIL", "direct name resolution unavailable", f"curl exit {rc}")
+
+
+def _first_local_origin(cfg):
+    """First plain name in network/allow.local.txt (machine-approved origins), if any."""
+    try:
+        with open(cfg.allow_files[1], encoding="utf-8") as f:
+            for raw in f:
+                line = raw.split("#", 1)[0].strip().lower().lstrip(".")
+                if line and podman.DOMAIN_RE.match(line):
+                    return line
+    except OSError:
+        pass
+    return None
 
 
 def subid_checks(r, files=("/etc/subuid", "/etc/subgid")):
@@ -241,6 +281,11 @@ def cmd_doctor(cfg, reg, rec, network=True):
         devs = {s.dev for s in statuses if s.dev}
         probs = cfg.check_host_paths_off_drives(devs)
         r.add("FAIL" if probs else "PASS", "control and backup storage off the drives", "; ".join(probs))
+        users = [x["id"] for x in reg.all() if x.get("storage_root")]
+        if users:
+            probs = cfg.check_protected_root(devs)
+            r.add("FAIL" if probs else "PASS", f"protected storage {cfg.protected_root} (private, off the drives)",
+                  "; ".join(probs) or f"used by {', '.join(users)}")
     except DevError as e:
         r.add("FAIL", "drive identities", str(e))
     for path in (os.path.join(cfg.home, ".local", "bin", "dev"), os.path.join(cfg.home, ".local", "lib", "dev-podman"),
@@ -257,14 +302,22 @@ def cmd_doctor(cfg, reg, rec, network=True):
     except OSError:
         pass
     img = cfg.policy["container"]["image"]
+    try:
+        from .catalog import load as load_catalog
+        cat = load_catalog(cfg)
+        r.add("PASS", "profile catalog", f"{len(cat.order)} profiles ({', '.join(cat.order)})")
+    except DevError as e:
+        r.add("FAIL", "profile catalog", str(e))
+    try:
+        himg = podman.helper_image(cfg)
+        r.add("PASS", "isolated helper image", himg)
+    except DevError as e:
+        himg = None
+        r.add("FAIL", "isolated helper image", str(e))
     if podman.exists("image", img):
-        out = podman.podman(["run", "--rm", "--log-driver=none", "--network=none", "--entrypoint", "/bin/cat", img,
-                             "/opt/dev-podman/versions.txt"], check=False)
-        r.add("PASS", "development image", img)
-        for line in (out.stdout or b"").decode().splitlines():
-            print(f"         {line}")
+        r.add("PASS", "legacy development image (projects without profiles)", img)
     else:
-        r.add("FAIL", "development image", "missing: run `dev rebuild`")
+        r.add("INFO", "legacy development image", f"{img} not present (only projects without profiles need it)")
     if podman.exists("image", cfg.policy["container"]["proxy_image"]):
         r.add("PASS", "proxy image", cfg.policy["container"]["proxy_image"])
     else:
@@ -272,7 +325,7 @@ def cmd_doctor(cfg, reg, rec, network=True):
     from .llm import doctor_rows
     for row in doctor_rows(cfg):
         r.add(*row)
-    if network and podman.exists("image", img):
+    if network and himg:
         try:
             podman.ensure_proxy(cfg)
             r.add("PASS", "proxy running", podman.proxy_name(cfg))
@@ -313,11 +366,20 @@ def container_checks(cfg, rec, r):
         ro_cfg = []
         r.add("FAIL", "projects.toml", str(e))
     allowed_ro = {(s_, t_) for s_, t_ in ro_cfg}
+    from .projects import ProjectSettings
+    scope, data = ProjectSettings(cfg).mount_scope(rec)
+    rw_allowed = set(cfg.drive_paths) if scope == "drives" else \
+        {rec["workspace"], rec["build_dir"], *(["/mnt/data"] if data else []), *ProjectSettings(cfg).data_paths(rec)}
     srcs = sorted({m.get("Source", "") for m in mounts if m.get("Type") == "bind"})
-    bad = [m.get("Source", "") for m in mounts if m.get("Type") == "bind" and m.get("Source") not in cfg.drive_paths
+    bad = [m.get("Source", "") for m in mounts if m.get("Type") == "bind"
+           and not (m.get("Source") in rw_allowed and m.get("Destination") == m.get("Source"))
            and not ((m.get("Source"), m.get("Destination")) in allowed_ro and not m.get("RW"))]
-    r.add("PASS" if not bad else "FAIL", "bind mounts: the two drives, configured read-only mounts",
-          ", ".join(srcs) + (f"; unexpected: {', '.join(bad)}" if bad else ""))
+    missing = sorted(rw_allowed - {m.get("Source") for m in mounts if m.get("Type") == "bind"})
+    what = "the two drives" if scope == "drives" else "checkout and build dir" + (" and /mnt/data" if data else "") + \
+        ("".join(f", {p}" for p in ProjectSettings(cfg).data_paths(rec)))
+    r.add("PASS" if not bad and not missing else "FAIL", f"bind mounts: {what}, configured read-only mounts",
+          ", ".join(srcs) + (f"; unexpected: {', '.join(bad)}" if bad else "")
+          + (f"; missing: {', '.join(missing)}" if missing else ""))
     mem = hc.get("Memory") or 0
     r.add("PASS" if mem else "INFO", "container memory limit",
           f"{human_bytes(mem)}, swap {'none' if hc.get('MemorySwap') == mem else human_bytes(hc.get('MemorySwap') or 0)}"
@@ -327,22 +389,19 @@ def container_checks(cfg, rec, r):
             r.add("PASS" if "rprivate" in m.get("Propagation", "") or m.get("Propagation") in ("private", "")
                   else "WARN", f"propagation of {m.get('Destination')}", m.get("Propagation") or "private")
     script = ("set -u; id -u; grep -E '^(CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/self/status | tr '\\n' ' '; echo; "
-              "for p in " + " ".join(sorted({cfg.home, os.path.join(cfg.home, '.ssh'), '/run/user', '/var/run/docker.sock',
+              "for p in " + " ".join(sorted({os.path.join(cfg.home, '.ssh'), '/run/user', '/var/run/docker.sock',
                                              f'/run/user/{os.getuid()}/podman', rec['source']})) +
               "; do [ -e \"$p\" ] && echo \"VISIBLE $p\"; done; "
+              # The host home path exists inside only as the empty directories
+              # leading to a protected project's own mounts.
+              f"[ -e {cfg.home} ] && echo HOMEDIR && find {cfg.home} -mindepth 1 \\( -path {rec['workspace']} -o -path "
+              f"{rec['build_dir']} \\) -prune -o -print | sed 's/^/HOMEENTRY /'; "
               "env | cut -d= -f1 | grep -E '^(SSH_AUTH_SOCK|GPG_AGENT_INFO|DBUS_SESSION_BUS_ADDRESS|WAYLAND_DISPLAY|DISPLAY|XDG_RUNTIME_DIR|"
               "[A-Z_]*(API_KEY|TOKEN|SECRET))$' | sed 's/^/ENV /'; "
               "grep -E ' /mnt/(code|data) ' /proc/self/mountinfo | awk '{print \"MNT\", $5, $6, $7}'; "
               "[ -s ~/.claude/.credentials.json ] && echo LOGIN yes || echo LOGIN no; "
-              "for t in nvim claude claude-agent-acp rust-analyzer cargo trunk wasm-bindgen just rg fd; do "
-              "command -v $t >/dev/null && echo TOOL $t ok || echo TOOL $t missing; done; "
               "sh -lc 'echo LOGINSH ok' 2>&1 | tail -1 | sed 's/^/LOGINSH_OUT /'; "
-              "echo MEMMAX $(cat /sys/fs/cgroup/memory.max 2>/dev/null); "
-              "\"${WASI_SDK_PATH:-/opt/wasi-sdk}\"/bin/clang --version 2>/dev/null | head -1 | sed 's/^/WASI /'; "
-              "for b in \"${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}\"/chromium-*/chrome-linux*/chrome "
-              "\"${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}\"/firefox-*/firefox/firefox "
-              "\"${PLAYWRIGHT_BROWSERS_PATH:-/nonexistent}\"/webkit-*/minibrowser-gtk/MiniBrowser; do "
-              "[ -x \"$b\" ] && echo BROWSER $(basename $(dirname $(dirname $b))) $(ldd $b 2>/dev/null | grep -c 'not found'); done")
+              "echo MEMMAX $(cat /sys/fs/cgroup/memory.max 2>/dev/null)")
     p = podman.exec_capture(rec["id"], ["/bin/bash", "-c", script], timeout=60)
     out = (p.stdout or b"").decode(errors="replace").splitlines()
     if out:
@@ -351,7 +410,16 @@ def container_checks(cfg, rec, r):
             eff = re.search(r"CapEff:\s*(\S+)", out[1])
             r.add("PASS" if eff and int(eff.group(1), 16) == 0 else "FAIL", "process capabilities", clean(out[1].strip()))
     vis = [line for line in out if line.startswith("VISIBLE ")]
-    r.add("PASS" if not vis else "FAIL", "host home, original source, sockets not visible", ", ".join(vis))
+    ws, bd = rec["workspace"], rec["build_dir"]
+    entries = [line[len("HOMEENTRY "):] for line in out if line.startswith("HOMEENTRY ")]
+    if "HOMEDIR" in out:
+        chain = ws.startswith(cfg.home + "/") or bd.startswith(cfg.home + "/")
+        stray = [e for e in entries if not (ws.startswith(e + "/") or bd.startswith(e + "/") or e in (ws, bd))]
+        if not chain or stray:
+            vis.append(f"VISIBLE {cfg.home}" + (f" ({', '.join(stray[:5])})" if stray else ""))
+    r.add("PASS" if not vis else "FAIL", "host home, original source, sockets not visible"
+          + (" (home path: only the directories leading to this project's mounts)" if "HOMEDIR" in out and not vis else ""),
+          ", ".join(vis))
     env = [line for line in out if line.startswith("ENV ")]
     r.add("PASS" if not env else "FAIL", "no host agent/desktop/credential variables", ", ".join(env))
     for line in out:
@@ -362,16 +430,33 @@ def container_checks(cfg, rec, r):
             r.add("PASS" if s == "ok" else "FAIL", f"tool {t}")
     ls = [line[len("LOGINSH_OUT "):] for line in out if line.startswith("LOGINSH_OUT ")]
     r.add("PASS" if ls == ["LOGINSH ok"] else "FAIL", "POSIX login shell (sh -lc)", clean(ls[0] if ls else "no output"))
-    wasi = [line[5:] for line in out if line.startswith("WASI ")]
-    r.add("PASS" if wasi else "FAIL", "wasi-sdk clang", clean(wasi[0]) if wasi else "missing")
-    browsers = [line.split()[1:] for line in out if line.startswith("BROWSER ")]
-    r.add("PASS" if browsers and all(b[1] == "0" for b in browsers) else "FAIL", "Playwright browsers (missing libraries)",
-          ", ".join(f"{b[0]}: {b[1]}" for b in browsers) or "none in $PLAYWRIGHT_BROWSERS_PATH")
+    profile_checks(cfg, rec, st, r)
     login = [line for line in out if line.startswith("LOGIN ")]
     if login and login[0] == "LOGIN yes":
         r.add("PASS", "Claude login state present in the project volume")
     else:
         r.add("PEND", "Claude login", "run `dev claude`, then /login (browser handoff on the host)")
+
+
+def profile_checks(cfg, rec, st, r):
+    """The checks of the profiles the running container's image contains
+    (legacy image: the profiles equivalent to it)."""
+    from .catalog import load as load_catalog
+    from .envcli import run_checks
+    from .requirements import LEGACY_EQUIVALENT
+    try:
+        cat = load_catalog(cfg)
+    except DevError as e:
+        r.add("WARN", "profile checks", f"catalog unavailable: {e}")
+        return
+    names = [n for n in (st["labels"].get("devpod.profiles") or "").split(",") if n]
+    env = st["labels"].get("devpod.env", "legacy")
+    if env == "legacy" or not names:
+        names = [n for n in LEGACY_EQUIVALENT if n in cat.profiles]
+        r.add("INFO", "environment", "legacy image; checking the profiles it is equivalent to")
+    else:
+        r.add("INFO", "environment", f"{env}: {', '.join(names)}")
+    run_checks(cfg, cat, st["raw"].get("Image"), [n for n in names if n in cat.profiles], report=r)
 
 
 # ---------------------------------------------------------------------------
@@ -583,6 +668,23 @@ def main(argv=None):
             return 0
         if cmd == "net":
             return cmd_net(cfg, rest)
+        if cmd == "profiles":
+            from .envcli import cmd_profiles
+            return cmd_profiles(cfg, rest)
+        if cmd == "requirements":
+            from .envcli import cmd_requirements
+            return cmd_requirements(cfg, reg, resolve, rest, yes=ns.yes)
+        if cmd == "image":
+            from .envcli import cmd_image
+            return cmd_image(cfg, reg, resolve, rest)
+        if cmd == "images":
+            from .envcli import cmd_images
+            return cmd_images(cfg, reg, rest)
+        if cmd == "review":
+            from .review import run as review_run
+            rec, _, _ = project_arg(cfg, reg, rest, "review")
+            review_run(cfg, reg, rec, sys.stdout)
+            return 0
         if cmd == "doctor":
             ap = sub_parser("doctor")
             ap.add_argument("project", nargs="?")

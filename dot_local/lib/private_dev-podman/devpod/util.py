@@ -62,7 +62,10 @@ def ensure_private_dir(path, mode=0o700):
         try:
             st = os.lstat(cur)
         except FileNotFoundError:
-            os.mkdir(cur, mode)
+            try:
+                os.mkdir(cur, mode)
+            except FileExistsError:
+                pass  # created meanwhile by a concurrent launcher; checked below
             st = os.lstat(cur)
         if not (st.st_mode & 0o170000 == 0o040000):
             raise DevError(f"{cur} is not a plain directory (symlink or file)")

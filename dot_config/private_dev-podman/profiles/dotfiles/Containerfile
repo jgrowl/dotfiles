@@ -1,0 +1,21 @@
+# Profile dotfiles: chezmoi and validation tools.
+ARG DEVPOD_PARENT
+FROM ${DEVPOD_PARENT}
+
+# The release archive's SHA-256, as in the release's checksums file and
+# GitHub's asset digest (checked 2026-12-31 against a download).
+ARG CHEZMOI_VERSION=2.75.0
+ARG CHEZMOI_SHA256=b98d9f3b398399417924a8f999b36a3bad6f970d0758897f7299abf437e18f84
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends shellcheck zsh lua-check yamllint \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    curl -fsSLo /tmp/chezmoi.tgz \
+      "https://github.com/twpayne/chezmoi/releases/download/v${CHEZMOI_VERSION}/chezmoi_${CHEZMOI_VERSION}_linux_amd64.tar.gz"; \
+    echo "${CHEZMOI_SHA256}  /tmp/chezmoi.tgz" | sha256sum -c -; \
+    mkdir -p /tmp/chezmoi; tar -C /tmp/chezmoi --no-same-owner -xzf /tmp/chezmoi.tgz chezmoi completions/chezmoi-completion.bash; \
+    install -m 0755 /tmp/chezmoi/chezmoi /usr/local/bin/chezmoi; \
+    install -m 0644 /tmp/chezmoi/completions/chezmoi-completion.bash /usr/share/bash-completion/completions/chezmoi; \
+    rm -rf /tmp/chezmoi /tmp/chezmoi.tgz

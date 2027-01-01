@@ -36,7 +36,8 @@ from .drives import require_drives
 from .session import live_sessions
 from .store import Store
 from .util import DevError, FileLock, alert, clean, human_bytes, info, warn
-from .workflow import RO, RW, _code_rel, _prereq, check_backup_space, checkpoint, export_opts, file_changes, \
+from .workflow import RO, RW, _code_rel, _prereq, check_backup_space, check_import_policy, checkpoint, export_opts, \
+    file_changes, import_opts, storage_root, \
     git_fingerprint, print_inventory, run_export, seed_checkout
 
 # Refs that editor tools write as snapshots of the working tree; reported,
@@ -106,8 +107,9 @@ def analyze(cfg, rec, old_base, pre, new):
             candidates.append({"path": path, "ws_tips": sorted(ws_tips), "src_tips": sorted(src_tips)})
     if candidates:
         out = podman.helper_json(
-            cfg, [("/mnt/code", "/mnt/code", RO), (rec["source"], "/src", RO)],
-            ["unique", "--ws", "/mnt/code", "--ws-rel", _code_rel(cfg, rec["workspace"]), "--src", "/src"],
+            cfg, [(storage_root(rec), storage_root(rec), RO), (rec["source"], "/src", RO)],
+            ["unique", "--ws", storage_root(rec), "--ws-rel", _code_rel(cfg, rec["workspace"], storage_root(rec)),
+             "--src", "/src"],
             {"repos": candidates, "limit": 2000})
         for r in out.get("repos", []):
             label = clean(r.get("path") or ".")
@@ -165,12 +167,14 @@ def print_analysis(a, out=sys.stderr):
 # Plan, confirm, run
 # ---------------------------------------------------------------------------
 
-def _probe(cfg, rel):
-    return podman.helper_json(cfg, [("/mnt/code", "/mnt/code", RO)], ["probe", "--root", "/mnt/code", "--path", rel])
+def _probe(cfg, rec, rel):
+    root = storage_root(rec)
+    return podman.helper_json(cfg, [(root, root, RO)], ["probe", "--root", root, "--path", rel])
 
 
-def _remove(cfg, rel):
-    podman.helper_json(cfg, [("/mnt/code", "/mnt/code", RW)], ["remove", "--root", "/mnt/code", "--path", rel])
+def _remove(cfg, rec, rel):
+    root = storage_root(rec)
+    podman.helper_json(cfg, [(root, root, RW)], ["remove", "--root", root, "--path", rel])
 
 
 def _ask(prompt, expected):
@@ -188,8 +192,13 @@ def plan(cfg, reg, rec, dry_run=False, force=False):
     info("checkpointing the current checkout ...")
     _, pre, _ = checkpoint(cfg, reg, rec, "pre-reinit", quiet=True, force=not dry_run)
     info(f"inventory of {rec['source']} (isolated helper, no network) ...")
+    iopts = import_opts(cfg, rec)
+    if iopts:
+        podman.helper_image(cfg, current=True)  # the import policy needs this launcher's helper
     res = run_export(cfg, store, [(rec["source"], "/src", RO)], ["--src", "/src"],
-                     export_opts(cfg, inventory=True, prereq=_prereq(old_base), plain=rec.get("kind") == "plain"))
+                     export_opts(cfg, inventory=True, prereq=_prereq(old_base), plain=rec.get("kind") == "plain",
+                                 **iopts))
+    check_import_policy(cfg, res["manifest"], iopts)
     new = store.build_manifest(res["manifest"], res, "baseline", "original", old_base, chain=True)
     if new.get("unsupported") and not force:
         print_inventory(new)
@@ -314,7 +323,8 @@ def run(cfg, reg, rec, full=False, yes=False, discard_unique=False, yes_full=Fal
         rec["reinit"] = {
             "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "full": bool(full), "token": token,
             "old_baseline": rec["baseline"], "new_baseline": new_name, "pre_checkpoint": p["pre_name"],
-            "retired": os.path.join(os.path.dirname(_code_rel(cfg, rec["workspace"])), _retired_name(rec)),
+            "retired": os.path.join(os.path.dirname(_code_rel(cfg, rec["workspace"], storage_root(rec))),
+                                    _retired_name(rec)),
             "staging": f".devpod-staging-{token}", "marker": f"{pid} reinit-{token}",
             "unique": p["analysis"]["unique"], "stage": "confirmed",
         }
@@ -336,33 +346,34 @@ def execute(cfg, reg, rec):
     pid = rec["id"]
     j = rec["reinit"]
     store = Store(cfg, pid)
-    ws_rel = _code_rel(cfg, rec["workspace"])
+    ws_rel = _code_rel(cfg, rec["workspace"], storage_root(rec))
     staging_rel = os.path.join(os.path.dirname(ws_rel), j["staging"])
     if podman.exists("container", podman.container_name(pid)):
         info(f"stopping {podman.container_name(pid)}")
         podman.stop_container(pid)
-    ws = _probe(cfg, ws_rel)
-    retired = _probe(cfg, j["retired"])
+    ws = _probe(cfg, rec, ws_rel)
+    retired = _probe(cfg, rec, j["retired"])
     if ws.get("exists") and ws.get("marker") == j["marker"]:
         info("the new checkout is already in place")
     else:
         if ws.get("exists"):
             if retired.get("exists"):
-                raise DevError(f"both {rec['workspace']} and the retired copy /mnt/code/{j['retired']} exist, and the "
+                raise DevError(f"both {rec['workspace']} and the retired copy {storage_root(rec)}/{j["retired"]} exist, and the "
                                "checkout is not the one this reinit made. Nothing was changed; inspect both.")
             if ws.get("type") != "dir":
                 raise DevError(f"{rec['workspace']} is a {ws.get('type')}, not a directory; nothing was changed")
-            info(f"moving the old checkout aside to /mnt/code/{j['retired']}")
-            podman.helper_json(cfg, [("/mnt/code", "/mnt/code", RW)],
-                               ["retire", "--root", "/mnt/code", "--src", ws_rel, "--dest", j["retired"]])
+            info(f"moving the old checkout aside to {storage_root(rec)}/{j["retired"]}")
+            root = storage_root(rec)
+            podman.helper_json(cfg, [(root, root, RW)],
+                               ["retire", "--root", root, "--src", ws_rel, "--dest", j["retired"]])
             j["stage"] = "retired"
             reg.save(rec)
         elif not retired.get("exists"):
             warn(f"the old checkout is gone (no {rec['workspace']}, no retired copy); its source is in checkpoint "
                  f"{j['pre_checkpoint']}")
-        if _probe(cfg, staging_rel).get("exists"):
-            info(f"removing the unfinished copy /mnt/code/{staging_rel} left by the interrupted run")
-            _remove(cfg, staging_rel)
+        if _probe(cfg, rec, staging_rel).get("exists"):
+            info(f"removing the unfinished copy {storage_root(rec)}/{staging_rel} left by the interrupted run")
+            _remove(cfg, rec, staging_rel)
         new_base = store.load(j["new_baseline"])
 
         def journal_verified():
@@ -380,9 +391,9 @@ def finish(cfg, reg, rec):
     pid = rec["id"]
     j = rec["reinit"]
     store = Store(cfg, pid)
-    if _probe(cfg, j["retired"]).get("exists"):
-        info(f"removing the old checkout /mnt/code/{j['retired']} (its source is in checkpoint {j['pre_checkpoint']})")
-        _remove(cfg, j["retired"])
+    if _probe(cfg, rec, j["retired"]).get("exists"):
+        info(f"removing the old checkout {storage_root(rec)}/{j["retired"]} (its source is in checkpoint {j['pre_checkpoint']})")
+        _remove(cfg, rec, j["retired"])
     if j.get("full"):
         podman.stop_container(pid)
         vol = podman.volume_name(pid)
@@ -410,9 +421,9 @@ def finish(cfg, reg, rec):
 def resume(cfg, reg, rec, yes=False):
     j = rec["reinit"]
     info(f"an interrupted reinit of {_name(rec)} (started {j.get('started')}, stage {j.get('stage')}) is recorded")
-    ws_rel = _code_rel(cfg, rec["workspace"])
-    ws = _probe(cfg, ws_rel)
-    if ws.get("exists") and ws.get("marker") != j["marker"] and not _probe(cfg, j["retired"]).get("exists"):
+    ws_rel = _code_rel(cfg, rec["workspace"], storage_root(rec))
+    ws = _probe(cfg, rec, ws_rel)
+    if ws.get("exists") and ws.get("marker") != j["marker"] and not _probe(cfg, rec, j["retired"]).get("exists"):
         # Stopped before the old checkout was moved: nothing on disk changed.
         rec["state"] = "ready"
         rec.pop("reinit")

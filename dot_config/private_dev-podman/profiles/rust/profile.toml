@@ -1,0 +1,25 @@
+description = "Rust toolchain via rustup (read-only /opt/rustup): cargo, rustfmt, Clippy, rust-analyzer, rust-src"
+# native: linking needs cc; common crates need pkg-config and OpenSSL headers,
+# CMake and a C compiler (aws-lc-rs, the default rustls provider) or libclang
+# (bindgen). See docs/dev-podman/decisions.md D9.
+requires = ["native"]
+builders = ["rust"]
+components = [
+  "rustup and the pinned toolchain from the rust builder (RUST_TOOLCHAIN, RUST_EXTRA_TOOLCHAINS)",
+  "components: cargo, rustc, rustfmt, clippy, rust-analyzer, rust-src",
+  "CARGO_HOME=$HOME/.cargo (per-project registry cache in the home volume)",
+]
+
+[versions]
+rustc = "rustc --version"
+cargo = "cargo --version"
+rust_analyzer = "rust-analyzer --version"
+rust_toolchains = "rustup toolchain list | tr '\\n' ' '"
+
+[[checks]]
+name = "cargo builds and tests a crate offline"
+run = "set -e; d=$(mktemp -d); cd $d; CARGO_HOME=$d/.cargo cargo new -q --vcs none t; cd t; CARGO_HOME=$d/.cargo cargo test -q --offline >/dev/null 2>&1; rm -rf $d"
+
+[[checks]]
+name = "rustfmt, clippy, rust-analyzer available"
+run = "rustfmt --version >/dev/null && cargo clippy --version >/dev/null && rust-analyzer --version >/dev/null"

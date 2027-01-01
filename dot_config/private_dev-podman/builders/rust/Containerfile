@@ -1,0 +1,32 @@
+# Builder: the pinned Rust toolchain (rustup in /opt/rustup, proxies in
+# /opt/cargo/bin). Profiles compile their Rust tools in a stage based on
+# this image (${DEVPOD_BUILDER_RUST}) and copy only the binaries; the rust
+# profile copies the toolchain itself, so there is one definition of it.
+# To pin another toolchain for projects that need one, add it to
+# RUST_EXTRA_TOOLCHAINS (the toolchain directory is read-only at runtime).
+
+ARG DEVPOD_DEBIAN
+FROM ${DEVPOD_DEBIAN}
+
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_INIT_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUST_TOOLCHAIN=1.100.0
+# Space-separated extra toolchains (for projects that pin another version).
+ARG RUST_EXTRA_TOOLCHAINS=""
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev git libclang-dev clang \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    curl -fsSLo /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"; \
+    echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "${RUST_TOOLCHAIN}" \
+      -c clippy -c rustfmt -c rust-analyzer -c rust-src; \
+    for tc in ${RUST_EXTRA_TOOLCHAINS}; do \
+      rustup toolchain install --profile minimal -c clippy -c rustfmt -c rust-analyzer -c rust-src "$tc"; \
+    done; \
+    rm /tmp/rustup-init

@@ -1,0 +1,42 @@
+#!/bin/sh
+# devpod-nvim-test DIR [NVIM ARGS...]
+#
+# Run Neovim with the configuration in DIR (for example a checkout's
+# dot_config/nvim) and completely temporary state: config, data (plugins),
+# state and cache live in a fresh directory that is deleted on exit. The
+# trusted configuration in ~/.config/nvim and its plugins are not read or
+# changed, and no LLM credentials are ever given to this Neovim (only the
+# launcher's `dev --llm` passes them, to its own Neovim).
+#
+#   devpod-nvim-test dot_config/nvim                    interactive
+#   devpod-nvim-test dot_config/nvim --headless +qa     startup check
+#   DEVPOD_NVIM_TEST_KEEP=1 devpod-nvim-test ...        keep the state dir
+#
+# Plugins are installed into the temporary directory through the proxy on
+# first start, as in a fresh home.
+set -eu
+
+if [ $# -lt 1 ] || [ ! -d "$1" ]; then
+  echo "usage: devpod-nvim-test CONFIG_DIR [NVIM ARGS...]" >&2
+  exit 2
+fi
+src=$(cd -- "$1" && pwd)
+shift
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/devpod-nvim-test.XXXXXX")
+if [ -z "${DEVPOD_NVIM_TEST_KEEP:-}" ]; then
+  trap 'rm -rf -- "$tmp"' EXIT INT TERM
+else
+  echo "devpod-nvim-test: state kept in $tmp" >&2
+fi
+mkdir -p "$tmp/config" "$tmp/data" "$tmp/state" "$tmp/cache"
+cp -a -- "$src" "$tmp/config/nvim"
+
+# Credentials must not reach it even if this shell has some.
+for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+  case "$v" in
+    *_API_KEY|*_TOKEN|*_SECRET|*OAUTH*) unset "$v" ;;
+  esac
+done
+
+XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" \
+  XDG_CACHE_HOME="$tmp/cache" NVIM_APPNAME=nvim nvim "$@"

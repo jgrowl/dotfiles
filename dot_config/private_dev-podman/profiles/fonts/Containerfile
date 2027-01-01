@@ -1,0 +1,9 @@
+# Profile fonts. fonts-noto-core has only Regular and Bold; CSS matching draws
+# weight 600 with Bold and 500 with Regular unless fonts-noto-extra is present.
+ARG DEVPOD_PARENT
+FROM ${DEVPOD_PARENT}
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      fontconfig fonts-dejavu-core fonts-dejavu-mono fonts-noto-core fonts-noto-extra \
+ && rm -rf /var/lib/apt/lists/*

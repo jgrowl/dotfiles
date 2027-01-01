@@ -1,0 +1,34 @@
+description = "Debian 13, shell, Git, Python 3 and common command-line tools; every environment and the isolated helper start here"
+requires = []
+builders = ["rust"]
+components = [
+  "Debian 13 (trixie-slim, pinned digest)",
+  "bash, coreutils, procps, less, man-db, locales (en_GB, en_US), tzdata",
+  "git, curl, ca-certificates",
+  "python3, python3-venv",
+  "ripgrep, fd, jq, tree, file",
+  "archivers: xz, zstd, gzip, bzip2, zip, unzip",
+  "just, watchexec (cargo-built in the rust builder)",
+  "user dev (uid/gid 1000)",
+]
+
+[versions]
+debian = "cat /etc/debian_version"
+git = "git --version"
+python = "python3 --version"
+ripgrep = "rg --version | head -1"
+fd = "fdfind --version"
+just = "just --version"
+watchexec = "watchexec --version | head -1"
+
+[[checks]]
+name = "git, python3, rg, fd, jq, just available"
+run = "for t in git python3 rg fd jq just watchexec; do command -v $t >/dev/null || { echo missing $t; exit 1; }; done"
+
+[[checks]]
+name = "POSIX login shell keeps the image PATH"
+run = "sh -lc 'command -v just' >/dev/null"
+
+[[checks]]
+name = "UTF-8 locale"
+run = "locale -a | grep -qi 'en_GB.utf8'"

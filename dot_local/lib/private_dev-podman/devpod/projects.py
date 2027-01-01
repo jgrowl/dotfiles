@@ -20,6 +20,27 @@ mounted ro,nosuid,nodev,noexec without submounts. Home directories, the
 whole of ~/.config, credential and key stores, browser profiles, the
 launcher's own code and state, runtime sockets and system directories are
 refused, and so is anything containing one of them.
+
+Environment and isolation keys (host policy; a project's own descriptor can
+never set them):
+
+    profiles = ["rust"]            # host-side profile selection; the
+                                   # descriptor is then ignored (trusted,
+                                   # needs no approval)
+    versions = { browsers = "1.66.1" }
+    implicit = []                  # replaces policy environment.implicit
+    permitted = ["rust", "wasm"]   # ceiling for this project (with the policy's)
+    mounts = "project"             # "drives" (default: both drives whole) or
+                                   # "project": only the checkout and build dir
+    storage = "protected"          # checkout and build dir under the policy's
+                                   # storage.protected_root instead of the drives,
+                                   # out of reach of whole-drive containers
+                                   # (needs mounts = "project"; fixed at init)
+    data_drive = true              # with mounts = "project": also /mnt/data
+    data_paths = ["/mnt/data/datasets"]   # or instead: just these directories below
+                                   # /mnt/data, read/write at the same paths
+    import_untracked = false       # leave untracked files out of the import
+    review_sensitive = ["dot_local/lib/**"]   # extra paths `dev review` flags
 """
 
 import hashlib
@@ -32,7 +53,10 @@ from .util import DevError
 SIZE_RE = re.compile(r"^([0-9]+)([kmg]?)$", re.I)
 TARGET_RE = re.compile(r"^/mnt/ro(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){1,4}$")
 MIN_MEMORY = 2 << 30
-KEYS = {"memory", "readonly_mounts"}
+KEYS = {"memory", "readonly_mounts", "profiles", "versions", "implicit", "permitted", "mounts", "data_drive",
+        "import_untracked", "review_sensitive", "storage", "data_paths"}
+PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+GLOB_RE = re.compile(r"^[A-Za-z0-9._*?/\[\]-]{1,200}$")
 
 
 def parse_size(text):
@@ -86,12 +110,63 @@ class ProjectSettings:
         for name, entry in self.projects.items():
             if not isinstance(entry, dict) or set(entry) - KEYS:
                 raise DevError(f"{self.path}: [projects.{name}] allows only {', '.join(sorted(KEYS))}")
+            self._validate(name, entry)
+
+    def _validate(self, name, e):
+        where = f"{self.path} [projects.{name}]"
+        for key in ("profiles", "implicit", "permitted"):
+            if key in e and (not isinstance(e[key], list)
+                             or not all(isinstance(x, str) and PROFILE_NAME_RE.match(x) for x in e[key])):
+                raise DevError(f"{where}: {key} must be a list of profile names")
+        if "versions" in e and (not isinstance(e["versions"], dict)
+                                or not all(isinstance(v, str) for v in e["versions"].values())):
+            raise DevError(f"{where}: versions must be a table of profile = \"version\"")
+        if e.get("storage", "drives") not in ("drives", "protected"):
+            raise DevError(f"{where}: storage must be \"drives\" or \"protected\"")
+        if e.get("storage") == "protected" and e.get("mounts") != "project":
+            raise DevError(f"{where}: storage = \"protected\" needs mounts = \"project\" (a whole-drive mount "
+                           "would defeat it)")
+        if e.get("mounts", "drives") not in ("drives", "project"):
+            raise DevError(f"{where}: mounts must be \"drives\" or \"project\"")
+        for key in ("data_drive", "import_untracked"):
+            if key in e and not isinstance(e[key], bool):
+                raise DevError(f"{where}: {key} must be true or false")
+        if "data_paths" in e:
+            dp = e["data_paths"]
+            if (not isinstance(dp, list) or not all(isinstance(x, str) and re.match(r"^/mnt/data(/[A-Za-z0-9._-]+){1,6}$", x)
+                                                      and ".." not in x.split("/") for x in dp)):
+                raise DevError(f"{where}: data_paths must be a list of directories below /mnt/data")
+            if e.get("mounts", "drives") != "project" or e.get("data_drive"):
+                raise DevError(f"{where}: data_paths needs mounts = \"project\" and replaces data_drive")
+            for a in dp:
+                for b in dp:
+                    if a != b and b.startswith(a + "/"):
+                        raise DevError(f"{where}: data_paths {a} and {b} overlap")
+        if e.get("data_drive") and e.get("mounts", "drives") != "project":
+            raise DevError(f"{where}: data_drive applies only with mounts = \"project\" (\"drives\" mounts both)")
+        if "review_sensitive" in e and (not isinstance(e["review_sensitive"], list)
+                                        or not all(isinstance(x, str) and GLOB_RE.match(x) for x in e["review_sensitive"])):
+            raise DevError(f"{where}: review_sensitive must be a list of path globs")
 
     def entry(self, rec):
         for key in [rec["id"], *rec.get("aliases", [])]:
             if key in self.projects:
                 return key, self.projects[key]
         return None, {}
+
+    def storage(self, rec):
+        _, e = self.entry(rec)
+        return e.get("storage", "drives")
+
+    def data_paths(self, rec):
+        _, e = self.entry(rec)
+        return list(e.get("data_paths", []))
+
+    def mount_scope(self, rec):
+        """("drives" | "project", with /mnt/data) for the project's container."""
+        _, e = self.entry(rec)
+        scope = e.get("mounts", "drives")
+        return scope, (scope == "drives" or bool(e.get("data_drive")))
 
     def memory(self, rec):
         """(limit in bytes or None, description of where it came from)."""
@@ -151,9 +226,11 @@ class ProjectSettings:
         return out
 
 
-def settings_label(memory, mounts):
+def settings_label(memory, mounts, scope=("drives", True)):
     """Short digest stored on the container to detect changed settings."""
     text = f"{memory or 'none'}|" + "|".join(f"{s}={t}" for s, t in mounts)
+    if tuple(scope) != ("drives", True):
+        text += "|scope=" + ",".join(str(x) for x in scope)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 

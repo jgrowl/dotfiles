@@ -12,9 +12,10 @@ from .registry import find_git_root
 from .util import DevError, FileLock, clean, info, is_locked, warn
 from .llm import LLMConfig, RelayServer, secrets_pipe
 from .llm import resolve as resolve_llm
-from .projects import describe as describe_settings, settings_label
+from . import environment
+from .projects import ProjectSettings, describe as describe_settings, settings_label
 from .tmux import PaneLabel, label_for
-from .workflow import RW, _code_rel, init_project, safe_checkpoint
+from .workflow import RW, _code_rel, init_project, require_storage, safe_checkpoint
 
 
 def resolve(cfg, reg, name=None, init_ok=True, yes=False, any_state=False):
@@ -40,7 +41,7 @@ def resolve(cfg, reg, name=None, init_ok=True, yes=False, any_state=False):
     if rec:
         sub = "" if cwd == rec["source"] else os.path.relpath(cwd, rec["source"])
         return check(rec), sub
-    for d in cfg.drive_paths:
+    for d in [*cfg.drive_paths, cfg.protected_root]:
         if cwd == d or cwd.startswith(d + "/"):
             raise DevError(f"{cwd} is on {d} but not inside a registered checkout. Projects are imported from "
                            "trusted host storage (for example ~/Code); run `dev` there, or `dev <name>`.")
@@ -102,7 +103,7 @@ def _host_env_extra(cfg):
     return extra
 
 
-def project_handoff(cfg, rec):
+def project_handoff(cfg, rec, sel=None, scope="drives", data=True):
     """Short, sanitized project facts for Claude inside the container."""
     from .store import Store
     lines = [f"# dev-podman project: {(rec.get('aliases') or [rec['id']])[0]}", "",
@@ -110,7 +111,21 @@ def project_handoff(cfg, rec):
              f"* Checkout (your working copy): `{rec['workspace']}`",
              f"* Build outputs: `{rec['build_dir']}`",
              f"* Imported on {rec.get('created', '?')[:10]} from the host checkout `{rec['source']}`, "
-             "which is not visible here and is never changed automatically.", ""]
+             "which is not visible here and is never changed automatically."]
+    if scope == "project":
+        extra = ProjectSettings(cfg).data_paths(rec)
+        lines.append("* Mounts: only this checkout and its build directory" + (", and `/mnt/data`" if data else "")
+                     + "".join(f", `{p}`" for p in extra)
+                     + " (read/write). Other projects and other data are not visible.")
+    else:
+        lines.append("* Mounts: the whole of `/mnt/code` and `/mnt/data` (read/write), including other projects.")
+    if sel is not None and sel.plan is not None:
+        lines.append(f"* Tooling profiles: {', '.join(sel.profiles)} (`/opt/dev-podman/environment.json`, "
+                     "`/opt/dev-podman/versions.txt`). To need another profile, add it to the checkout's "
+                     "`.devpod.toml`; the user approves it on the host, and it applies at the next container start.")
+    elif sel is not None:
+        lines.append("* Tooling: the full legacy image (`/opt/dev-podman/versions.txt`).")
+    lines.append("")
     try:
         m = Store(cfg, rec["id"]).load(rec["baseline"])
     except (OSError, DevError, KeyError, ValueError):
@@ -136,8 +151,30 @@ def project_handoff(cfg, rec):
     return "\n".join(lines) + "\n"
 
 
-def _write_handoff(cfg, rec):
-    text = project_handoff(cfg, rec).encode()
+def _warn_changed_environment(cfg, rec, st, settings):
+    """A running container is never changed; say when the next start differs."""
+    try:
+        catalog, _, req = environment.requirements_for(cfg, rec, settings=settings)
+        if req.mode == "legacy":
+            if st["labels"].get("devpod.env", "legacy") != "legacy":
+                warn("this project now uses the legacy image; `dev stop` to switch")
+            elif st["image"] != podman.image_id(cfg.policy["container"]["image"]):
+                warn("the image was rebuilt since this container started; `dev stop` to switch to it")
+            return
+        from .images import Plan
+        plan = Plan(cfg, catalog, req.profiles, req.effective_versions)
+        if st["labels"].get("devpod.env") != plan.id:
+            warn(f"the environment changed since this container started (now: {', '.join(plan.profiles)}); "
+                 "it applies after `dev stop` and a fresh start (`dev image` explains)")
+        if req.needs_approval:
+            warn("requirement changes are waiting for approval: `dev requirements` (they never apply to a "
+                 "running container)")
+    except DevError as e:
+        warn(f"could not check the project's environment: {clean(e)}")
+
+
+def _write_handoff(cfg, rec, sel=None, scope="drives", data=True):
+    text = project_handoff(cfg, rec, sel, scope, data).encode()
     p = subprocess.run([podman.PODMAN, "exec", "-i", podman.container_name(rec["id"]), "/bin/sh", "-c",
                         "umask 077; mkdir -p ~/.claude && cat > ~/.claude/dev-podman-project.md"],
                        input=text, env=sanitized_env(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
@@ -165,7 +202,9 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
     pid = rec["id"]
     offline = offline or cfg.policy["network"]["mode"] == "offline"
     memory, _, ro_mounts = describe_settings(cfg, rec)
-    label = settings_label(memory, ro_mounts)
+    settings = ProjectSettings(cfg)
+    scope = settings.mount_scope(rec)
+    label = settings_label(memory, ro_mounts, (*scope, *settings.data_paths(rec)))
     with reg.project_lock(pid):
         st = podman.container_state(pid)
         want_mounts = ",".join(f"{d.path}={d.mount_id}" for d in drives)
@@ -173,8 +212,7 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
             if st["labels"].get("devpod.mounts") != want_mounts:
                 raise DevError("the running container was started before a drive was remounted, so it sees "
                                "stale mounts. Run `dev stop` (it checkpoints first), then start again.")
-            if st["image"] != podman.image_id(cfg.policy["container"]["image"]):
-                warn("the image was rebuilt since this container started; `dev stop` to switch to it")
+            _warn_changed_environment(cfg, rec, st, settings)
             running_offline = _is_offline(st)
             if offline and not running_offline:
                 raise DevError("--offline was requested, but this project's container is already running with "
@@ -188,16 +226,19 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
             return "offline" if running_offline else "proxy"
         if st:
             podman.stop_container(pid)
-        if not podman.exists("image", cfg.policy["container"]["image"]):
-            raise DevError("the development image is missing; run `dev rebuild` first")
+        sel = environment.select(cfg, reg, rec, interactive=True)
+        if not podman.exists("image", sel.image):
+            raise DevError(f"the development image {sel.image} is missing; run "
+                           + ("`dev rebuild` first" if sel.plan is None else f"`dev image build {(rec.get('aliases') or [pid])[0]}`"))
         if not offline:
             try:
                 podman.ensure_proxy(cfg)
             except DevError as e:
                 raise DevError(f"{e}\nThe network proxy is unavailable. Start without network with "
                                "`dev --offline`, or check `dev doctor`.")
-        podman.helper_json(cfg, [("/mnt/code", "/mnt/code", RW)],
-                           ["mkdirs", "--root", "/mnt/code", "--path", _code_rel(cfg, rec["build_dir"])])
+        root = require_storage(cfg, rec)
+        podman.helper_json(cfg, [(root, root, RW)],
+                           ["mkdirs", "--root", root, "--path", _code_rel(cfg, rec["build_dir"], root)])
         if ports:
             rec["ports"] = sorted(set(rec.get("ports", [])) | {int(p) for p in ports})
             reg.save(rec)
@@ -206,9 +247,18 @@ def ensure_container(cfg, reg, rec, offline=False, ports=()):
         except DevError as e:
             warn(f"LLM configuration ignored for this container: {e}")
             aliases = []
+        scope_name, data, binds = environment.bind_plan(cfg, rec, settings)
         podman.run_dev_container(cfg, rec, drives, offline, rec.get("ports", []), _host_env_extra(cfg), aliases,
-                                 memory=memory, ro_mounts=ro_mounts, settings_label=label)
-        _write_handoff(cfg, rec)
+                                 memory=memory, ro_mounts=ro_mounts, settings_label=label, image=sel.image,
+                                 binds=[b for b, _ in binds],
+                                 labels={"devpod.env": sel.label, "devpod.profiles": ",".join(sel.profiles),
+                                         "devpod.scope": scope_name})
+        problems = environment.verify_binds(pid, binds)
+        if problems:
+            podman.stop_container(pid, timeout=1)
+            raise DevError("the started container's mounts are not the directories checked on the host; it was "
+                           "removed before any session ran:\n  " + "\n  ".join(clean(x) for x in problems))
+        _write_handoff(cfg, rec, sel, scope_name, data)
         info(f"container {podman.container_name(pid)} started ({'offline' if offline else 'network via proxy'})")
     return "offline" if offline else "proxy"
 

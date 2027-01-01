@@ -1,0 +1,40 @@
+# Profile editor: Neovim and the agent CLIs CodeCompanion uses. Last in the
+# catalog order because these versions change most often. The Neovim
+# configuration itself is added by the launcher overlay.
+ARG DEVPOD_PARENT
+ARG DEVPOD_BUILDER_RUST
+
+FROM ${DEVPOD_BUILDER_RUST} AS build
+ARG TREE_SITTER_VERSION=0.26.11
+RUN cargo install --locked --root /opt/tools tree-sitter-cli --version "${TREE_SITTER_VERSION}"
+
+FROM ${DEVPOD_PARENT}
+ARG NVIM_VERSION=0.12.6
+ARG NVIM_SHA256=474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87
+ARG CLAUDE_CODE_VERSION=2.1.319
+ARG CLAUDE_AGENT_ACP_VERSION=0.101.0
+ARG GEMINI_CLI_VERSION=0.74.1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends gcc libc6-dev make lazygit \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    curl -fsSLo /tmp/nvim.tgz "https://github.com/neovim/neovim/releases/download/v${NVIM_VERSION}/nvim-linux-x86_64.tar.gz"; \
+    echo "${NVIM_SHA256}  /tmp/nvim.tgz" | sha256sum -c -; \
+    tar -C /opt -xzf /tmp/nvim.tgz; ln -s /opt/nvim-linux-x86_64/bin/nvim /usr/local/bin/nvim; rm /tmp/nvim.tgz
+
+# Auto-update is disabled at runtime (read-only image); update by changing
+# the versions above and rebuilding.
+RUN set -eu; \
+    npm install -g --no-fund --no-audit \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+      "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+      "@google/gemini-cli@${GEMINI_CLI_VERSION}"; \
+    npm cache clean --force; rm -rf /root/.npm
+
+COPY --from=build /opt/tools/bin/tree-sitter /opt/tools/bin/tree-sitter
+
+ENV EDITOR=nvim VISUAL=nvim \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1

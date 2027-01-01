@@ -1,0 +1,10 @@
+# Profile web: Trunk.
+ARG DEVPOD_PARENT
+ARG DEVPOD_BUILDER_RUST
+
+FROM ${DEVPOD_BUILDER_RUST} AS build
+ARG TRUNK_VERSION=0.21.14
+RUN cargo install --locked --root /opt/tools trunk --version "${TRUNK_VERSION}"
+
+FROM ${DEVPOD_PARENT}
+COPY --from=build /opt/tools/bin/trunk /opt/tools/bin/trunk

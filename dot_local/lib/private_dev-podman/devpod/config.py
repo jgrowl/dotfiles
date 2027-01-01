@@ -20,6 +20,10 @@ DEFAULT_POLICY = {
         "max_untracked_file_mib": 50,
         "max_export_gib": 64,
         "min_backup_free_gib": 20,
+        # Root for projects with `storage = "protected"` (projects.toml): on
+        # host storage that no container mounts whole, so broad-mount
+        # projects cannot reach those checkouts (decision D11).
+        "protected_root": "~/.local/share/dev-podman/protected",
     },
     "container": {
         "image": "localhost/devpod:latest",
@@ -28,6 +32,17 @@ DEFAULT_POLICY = {
         "pids_limit": 8192,
         "memory": "auto",
         "stop_when_idle": True,
+    },
+    "environment": {
+        # Profiles every project gets unless its projects.toml entry sets
+        # `implicit` (launcher preferences such as the editor).
+        "implicit": ["editor"],
+        # Ceiling for all projects: profiles a project may use ([] = all).
+        "permitted": [],
+        # Repository prefix of profile images: <prefix>-env, -layer, -builder, -build.
+        "repository": "localhost/devpod",
+        # Build a missing environment image when a session starts.
+        "auto_build": True,
     },
     "network": {
         "mode": "proxy",
@@ -61,11 +76,15 @@ class Config:
         self.build_root = s["build_root"].rstrip("/")
         self.source_roots = [os.path.realpath(home + p[1:] if p.startswith("~") else p)
                              for p in s["source_roots"]]
+        pr = s["protected_root"]
+        self.protected_root = os.path.abspath(home + pr[1:] if pr.startswith("~") else pr)
         self.drives_file = os.path.join(self.config_dir, "drives.toml")
         self.registry_dir = os.path.join(self.config_dir, "registry")
         self.allow_files = [os.path.join(self.config_dir, "network", "allow.txt"),
                             os.path.join(self.config_dir, "network", "allow.local.txt")]
         self.image_dir = os.path.join(self.config_dir, "image")
+        self.profiles_dir = os.path.join(self.config_dir, "profiles")
+        self.builders_dir = os.path.join(self.config_dir, "builders")
         self.proxy_dir = os.path.join(self.config_dir, "proxy")
         self.backups_dir = os.path.join(self.state_dir, "backups")
         self.exports_dir = os.path.join(self.state_dir, "exports")
@@ -99,6 +118,40 @@ class Config:
     @property
     def drive_paths(self):
         return ["/mnt/code", "/mnt/data"]
+
+    def check_protected_root(self, drive_devs=()):
+        """Problems with the protected storage root (empty list if fine).
+        Creates it (0700) if missing. It must be a private directory of this
+        user reached without symlinks, off the drives, and outside the
+        launcher's config and state, the home directory's top level and
+        Podman's storage."""
+        from .util import ensure_private_dir
+        root = self.protected_root
+        problems = []
+        home = os.path.realpath(self.home)
+        forbidden = [self.config_dir, self.state_dir, os.path.join(home, ".local", "share", "containers"),
+                     *self.drive_paths]
+        for f in forbidden:
+            f = os.path.abspath(f)
+            if root == f or root.startswith(f + "/") or f.startswith(root + "/"):
+                problems.append(f"protected_root {root} overlaps {f}")
+        if not root.startswith(home + "/"):
+            problems.append(f"protected_root {root} must be a directory below the home directory")
+        if problems:
+            return problems
+        try:
+            ensure_private_dir(root)
+        except DevError as e:
+            return [str(e)]
+        st = os.lstat(root)
+        if os.path.realpath(root) != root:
+            problems.append(f"protected_root {root} resolves through a symlink")
+        if st.st_mode & 0o077:
+            problems.append(f"protected_root {root} is accessible by other users (mode {oct(st.st_mode & 0o777)}); "
+                            "chmod 700 it")
+        if st.st_dev in set(drive_devs):
+            problems.append(f"protected_root {root} is on a development drive")
+        return problems
 
     def ensure_state_dirs(self):
         for d in (self.state_dir, self.backups_dir, self.exports_dir, self.locks_dir,

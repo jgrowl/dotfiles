@@ -1,0 +1,10 @@
+description = "lxml for the system Python (tools run as python3 -I, so modules come from Debian packages, not pip)"
+requires = ["base"]
+components = ["python3-lxml"]
+
+[versions]
+python_lxml = "dpkg-query -W -f '${Version}' python3-lxml"
+
+[[checks]]
+name = "python3 -I imports lxml"
+run = "python3 -I -c 'import lxml.etree'"

@@ -757,12 +757,18 @@ class Exporter:
                 self.exclude(f"{rel}/{path}" if rel else path, "tracked path is a special file")
         untracked = git(["ls-files", "-z", "-o", "--exclude-standard"], cwd)
         untracked_files = []
+        skip_untracked = bool(self.opts.get("skip_untracked"))
         for path in filter(None, untracked.split("\x00")):
             proj = f"{rel}/{path}" if rel else path
             if path.endswith("/"):
                 p = path.rstrip("/")
                 if os.path.lexists(os.path.join(cwd, p, ".git")):
                     nested.append(f"{rel}/{p}" if rel else p)
+                elif skip_untracked:
+                    self.exclude(proj, "untracked, left out by the import policy (import_untracked = false)")
+                continue
+            if skip_untracked:
+                self.exclude(proj, "untracked, left out by the import policy (import_untracked = false)")
                 continue
             if not self.check_secret_or_size(proj, os.path.join(cwd, path)):
                 continue
